@@ -297,8 +297,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const temporaryLink = temporaryDialog.locator("#temporary-share-url");
     const temporaryUrl = await temporaryLink.getAttribute("href");
     const temporaryLinkUrl = new URL(temporaryUrl);
-    expect(temporaryLinkUrl.pathname).toMatch(/^\/shared\/[a-f0-9]{64}\//);
-    expect(decodeURIComponent(temporaryLinkUrl.pathname.split("/").at(-1))).toBe(filename);
+    expect(temporaryLinkUrl.pathname).toMatch(/^\/s\/[0-9A-Za-z]{10}$/);
     await expect(temporaryLink).not.toHaveAttribute("target", "_blank");
     await expect(temporaryLink).toHaveAttribute("download", filename);
     await expect(temporaryDialog.locator("#temporary-share-status")).toContainText("当前链接有效至");

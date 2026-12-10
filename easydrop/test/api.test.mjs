@@ -797,7 +797,7 @@ test("multipart upload supports duplicate names, Unicode, empty files and authen
   assert.equal(await (await request(fileDownloadPath(emptyId, "empty.txt"), { authenticated: true })).text(), "");
 });
 
-test("temporary file links enforce duration, replace old tokens and download without authentication", async () => {
+test("temporary short links enforce duration, replace old codes and download without authentication", async () => {
   await signIn();
   const uploaded = await uploadFile("temporary.txt", "temporary file contents");
   const { id } = await uploaded.json();
@@ -812,13 +812,14 @@ test("temporary file links enforce duration, replace old tokens and download wit
   assert.equal(created.status, 201, await created.clone().text());
   const first = await created.json();
   const firstUrl = new URL(first.url);
-  const firstToken = firstUrl.pathname.split("/")[2];
+  const firstCode = firstUrl.pathname.split("/")[2];
   assert.equal(firstUrl.origin, origin);
-  assert.match(firstUrl.pathname, /^\/shared\/[a-f0-9]{64}\/temporary\.txt$/);
+  assert.match(firstUrl.pathname, /^\/s\/[0-9A-Za-z]{10}$/);
+  assert.ok(!firstUrl.pathname.includes("temporary.txt"));
   assert.ok(first.expiresAt >= startedAt + 3600 && first.expiresAt <= Math.floor(Date.now() / 1000) + 3600);
   const stored = await db.prepare("SELECT * FROM file_shares WHERE item_id = ?").bind(id).first();
-  assert.equal(stored.token_hash, await digest(firstToken));
-  assert.notEqual(stored.token_hash, firstToken);
+  assert.equal(stored.token_hash, await digest(firstCode));
+  assert.notEqual(stored.token_hash, firstCode);
   const history = await (await request("/api/history", { authenticated: true })).json();
   assert.equal(history.items.find((item) => item.id === id).share_expires_at, first.expiresAt);
 
@@ -826,6 +827,7 @@ test("temporary file links enforce duration, replace old tokens and download wit
   assert.equal(publicDownload.status, 200);
   assert.equal(await publicDownload.text(), "temporary file contents");
   assert.equal(publicDownload.headers.get("Set-Cookie"), null);
+  assert.match(publicDownload.headers.get("Content-Disposition"), /temporary\.txt/);
   const publicHead = await request(firstUrl.pathname, { method: "HEAD" });
   assert.equal(publicHead.status, 200);
   assert.equal(publicHead.headers.get("Content-Length"), "23");
@@ -833,9 +835,23 @@ test("temporary file links enforce duration, replace old tokens and download wit
   assert.equal(publicRange.status, 206);
   assert.equal(await publicRange.text(), "file");
   assert.equal((await request(fileDownloadPath(id, "temporary.txt"))).status, 401);
-  const wrongTemporaryName = await request(`/shared/${firstToken}/different.txt`);
-  assert.equal(wrongTemporaryName.status, 404);
-  assert.deepEqual(await wrongTemporaryName.json(), {
+
+  // 大小写敏感：写入已知含字母的短码，避免断言依赖随机短码是否含字母
+  const caseCode = "CaseSensit";
+  await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
+    .bind(await digest(caseCode), id).run();
+  assert.equal((await request(`/s/${caseCode}`)).status, 200);
+  const caseMismatch = await request(`/s/${caseCode.toLowerCase()}`);
+  assert.equal(caseMismatch.status, 404);
+  assert.deepEqual(await caseMismatch.json(), {
+    success: false,
+    message: "Temporary file link not found or expired.",
+  });
+  await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
+    .bind(await digest(firstCode), id).run();
+  const trailingPath = await request(`/s/${firstCode}/temporary.txt`);
+  assert.equal(trailingPath.status, 404);
+  assert.deepEqual(await trailingPath.json(), {
     success: false,
     message: "Temporary file link not found or expired.",
   });
@@ -865,9 +881,15 @@ test("temporary file links enforce duration, replace old tokens and download wit
   assert.equal((await request(`/api/history/${id}/share`, { method: "DELETE", authenticated: true })).status, 200);
   assert.equal((await request(new URL(second.url).pathname)).status, 404);
   assert.equal((await request(`/api/history/${id}/share`, { method: "DELETE", authenticated: true })).status, 404);
-  const invalidLink = await request("/shared/not-a-token");
+  const invalidLink = await request("/s/not-a-token");
   assert.equal(invalidLink.status, 404);
   assert.deepEqual(await invalidLink.json(), {
+    success: false,
+    message: "Temporary file link not found or expired.",
+  });
+  const retiredLink = await request(`/shared/${"a".repeat(64)}/temporary.txt`);
+  assert.equal(retiredLink.status, 404);
+  assert.deepEqual(await retiredLink.json(), {
     success: false,
     message: "Temporary file link not found or expired.",
   });

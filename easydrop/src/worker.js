@@ -1,6 +1,7 @@
 import {
   HttpError, configuration, createPasswordVerifier, digest, getSession, localHttp, login, normalizeUsername,
-  now, randomToken, readJson, requireCsrf, requireOrigin, sessionCookie, validatePassword, verifyStoredPassword,
+  now, randomShareCode, randomToken, readJson, requireCsrf, requireOrigin, sessionCookie, validatePassword,
+  verifyStoredPassword,
 } from "./auth.js";
 
 const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers });
@@ -25,7 +26,7 @@ const publicAssets = new Map([
 const hashedAssetPath = /^\/assets\/(?:app-[a-f0-9]+\.js|style-[a-f0-9]+\.css)$/;
 const publicAssetPath = (path) => publicAssets.get(path) || (hashedAssetPath.test(path) ? path : null);
 const imageTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"]);
-const temporaryShareToken = /^[a-f0-9]{64}$/;
+const temporaryShareCode = /^[0-9A-Za-z]{10}$/;
 const recoveryCodeToken = /^[a-f0-9]{64}$/;
 const imageExtensions = new Map([
   ["jpg", "image/jpeg"],
@@ -973,17 +974,18 @@ async function viewImage(request, env, id, expectedName, ownerUserId) {
   return new Response(request.method === "HEAD" ? null : object.body, { status: range ? 206 : 200, headers });
 }
 
-async function temporaryDownload(request, env, token, expectedName) {
-  if (!temporaryShareToken.test(token || "") || !expectedName) {
+async function temporaryDownload(request, env, code) {
+  if (!temporaryShareCode.test(code || "")) {
     throw new HttpError(404, "Temporary file link not found or expired.");
   }
+  // file_shares.token_hash 复用存放 10 位 base62 分享短码的 SHA-256 摘要，避免数据库泄露明文短码。
   const item = await env.DB.prepare(
     `SELECT i.id, i.name, i.size
      FROM file_shares s JOIN items i ON i.id = s.item_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND i.type = 'file' AND i.state = 'ready'`,
-  ).bind(await digest(token), now()).first();
-  if (!item || item.name !== expectedName) throw new HttpError(404, "Temporary file link not found or expired.");
-  return download(request, env, item.id, expectedName, null, item);
+  ).bind(await digest(code), now()).first();
+  if (!item) throw new HttpError(404, "Temporary file link not found or expired.");
+  return download(request, env, item.id, item.name, null, item);
 }
 
 async function createTemporaryShare(request, env, id, session) {
@@ -993,11 +995,11 @@ async function createTemporaryShare(request, env, id, session) {
     throw new HttpError(400, "Temporary access duration must be an integer from 1 to 168 hours.");
   }
   const item = await env.DB.prepare(
-    `SELECT id, name FROM items
+    `SELECT id FROM items
      WHERE id = ? AND owner_user_id = ? AND type = 'file' AND state = 'ready'`,
   ).bind(id, session.user_id).first();
   if (!item) throw new HttpError(404, "File not found.");
-  const token = randomToken();
+  const code = randomShareCode();
   const timestamp = now();
   const expiresAt = timestamp + data.hours * 3600;
   await env.DB.batch([
@@ -1005,12 +1007,12 @@ async function createTemporaryShare(request, env, id, session) {
       `INSERT INTO file_shares(token_hash, item_id, expires_at, created_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(item_id) DO UPDATE SET
        token_hash = excluded.token_hash, expires_at = excluded.expires_at, created_at = excluded.created_at`,
-    ).bind(await digest(token), id, expiresAt, timestamp),
+    ).bind(await digest(code), id, expiresAt, timestamp),
     revision(env, session.user_id),
   ]);
   return json({
     success: true,
-    url: new URL(`/shared/${token}/${encodeURIComponent(item.name)}`, request.url).href,
+    url: new URL(`/s/${code}`, request.url).href,
     expiresAt,
   }, 201);
 }
@@ -1207,9 +1209,13 @@ async function route(request, env, ctx, responseState) {
   if ((method === "GET" || method === "HEAD") && publicPath) {
     return asset(request, env, publicPath);
   }
+  if ((method === "GET" || method === "HEAD") && path.startsWith("/s/")) {
+    const match = /^\/s\/([0-9A-Za-z]{10})$/.exec(path);
+    return temporaryDownload(request, env, match?.[1]);
+  }
+  // 旧分享链接已退役，未登录访问直接固定 404，避免落入鉴权返回 401 误导接收方。
   if ((method === "GET" || method === "HEAD") && path.startsWith("/shared/")) {
-    const match = /^\/shared\/([a-f0-9]{64})\/([^/?#]+)$/.exec(path);
-    return temporaryDownload(request, env, match?.[1], decodeFilename(match?.[2]));
+    throw new HttpError(404, "Temporary file link not found or expired.");
   }
   if ((method === "GET" || method === "HEAD") && ["/", "/index.html"].includes(path)) {
     return asset(request, env, "/index.html");
@@ -1435,7 +1441,8 @@ export default {
     } catch (error) {
       const path = new URL(request.url).pathname;
       const known = error instanceof HttpError;
-      const temporaryShareMiss = known && error.status === 404 && path.startsWith("/shared/");
+      const temporaryShareMiss = known && error.status === 404 &&
+        (path.startsWith("/s/") || path.startsWith("/shared/"));
       const unauthenticatedDownload = known && error.status === 401 && path.startsWith("/uploads/");
       const minimalError = temporaryShareMiss || unauthenticatedDownload;
       const requestId = minimalError ? null : crypto.randomUUID();

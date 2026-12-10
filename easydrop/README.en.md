@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Current Version: `1.4.1`
+Current Version: `1.5.0`
 
 A cross-device text and file transfer hub built on Cloudflare Workers, D1, and private R2 storage. Deploy once to exchange content across desktops, phones, and tablets over HTTPS.
 
@@ -26,7 +26,7 @@ A cross-device text and file transfer hub built on Cloudflare Workers, D1, and p
 
 - **Thumbnails & Previews**: Generates WebP thumbnails (up to 512 px) in parallel for JPEG, PNG, GIF, WebP, AVIF, and BMP images, stored in private R2 with in-app original image preview.
 - **HTTP Range Downloads**: Supports `GET`, `HEAD`, and single-range `Range` requests with `ETag`, `Last-Modified`, and attachment headers.
-- **Time-Limited Public Links**: Generate 1–168 hour login-free download links and QR codes per file, replaceable or revocable at any time.
+- **Time-Limited Public Links**: Generate 1–168 hour login-free download short links and QR codes per file, replaceable or revocable at any time.
 
 ### History Sync & Mobile PWA
 
@@ -128,7 +128,7 @@ Write endpoints require a valid session cookie, same-origin `Origin`, and `X-CSR
 | `POST` / `GET` / `PUT` / `DELETE` | `/api/uploads`, `/api/uploads/<id>`, `/parts/<number>`, `/preview`, `/complete` | Session / Write Check | Chunked upload, thumbnail, completion, and cancel |
 | `GET` / `HEAD` | `/previews/<id>`, `/images/<id>/<filename>`, `/uploads/<id>/<filename>` | Session | Thumbnail, image preview, and file download |
 | `POST` / `DELETE` | `/api/history/<id>/share` | Write Check | Create, replace, or revoke temporary link |
-| `GET` / `HEAD` | `/shared/<token>/<filename>` | Public | Temporary link download (supports Range) |
+| `GET` / `HEAD` | `/s/<code>` | Public | Temporary short-link download (supports Range) |
 | `DELETE` / `POST` | `/api/history/<id>`, `/api/clear_history` | Write Check | Delete single item or clear history |
 
 ## Project Structure & Commands

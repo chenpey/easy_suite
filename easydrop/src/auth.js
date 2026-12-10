@@ -23,6 +23,25 @@ const unhex = (value) => Uint8Array.from(value.match(/../g), (byte) => parseInt(
 export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 export const digest = async (value) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const BASE62_LIMIT = 248; // 62 * 4：丢弃 >= 248 的字节，消除取模偏差
+const SHARE_CODE_LENGTH = 10;
+
+export function randomShareCode() {
+  let code = "";
+  const bytes = new Uint8Array(16);
+  while (code.length < SHARE_CODE_LENGTH) {
+    crypto.getRandomValues(bytes);
+    for (const byte of bytes) {
+      if (byte < BASE62_LIMIT) {
+        code += BASE62[byte % 62];
+        if (code.length === SHARE_CODE_LENGTH) break;
+      }
+    }
+  }
+  return code;
+}
+
 export function normalizeUsername(value) {
   const username = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!/^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$/.test(username)) {
