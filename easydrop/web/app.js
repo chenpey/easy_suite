@@ -502,12 +502,14 @@ function renderTemporaryShare(item, result = null) {
     $("temporary-share-expiry").textContent = "";
     return;
   }
-  $("temporary-share-url").href = result.url;
+  const downloadUrl = new URL(result.url, location.origin).href;
+  const qrUrl = result.qrUrl || downloadUrl;
+  $("temporary-share-url").href = downloadUrl;
   $("temporary-share-url").download = item.name;
   $("temporary-share-url").textContent = result.url;
   $("temporary-share-expiry").textContent = t("expires_at", new Date(result.expiresAt * 1000).toLocaleString(dateLocale));
   $("temporary-share-qr").hidden = false;
-  QRCode.toCanvas($("temporary-share-qr"), result.url, { width: 200, margin: 2 }).catch((error) => {
+  QRCode.toCanvas($("temporary-share-qr"), qrUrl, { width: 200, margin: 2 }).catch((error) => {
     console.error("Temporary file QR generation failed:", error);
     $("temporary-share-qr").hidden = true;
   });
@@ -1622,7 +1624,7 @@ async function initializeApp() {
     });
   });
   $("temporary-share-copy").addEventListener("click", () => busy($("temporary-share-copy"), () =>
-    copy($("temporary-share-url").href, $("temporary-share-copy"), $("temporary-share-notice"))));
+    copy($("temporary-share-url").textContent, $("temporary-share-copy"), $("temporary-share-notice"))));
   $("temporary-share-revoke").addEventListener("click", () => busy($("temporary-share-revoke"), async () => {
     if (!temporaryShareItem) return;
     const item = temporaryShareItem;

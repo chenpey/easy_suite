@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Current Version: `1.5.0`
+Current Version: `1.6.0`
 
 A cross-device text and file transfer hub built on Cloudflare Workers, D1, and private R2 storage. Deploy once to exchange content across desktops, phones, and tablets over HTTPS.
 
@@ -127,8 +127,8 @@ Write endpoints require a valid session cookie, same-origin `Origin`, and `X-CSR
 | `POST` | `/api/text` | Write Check | Submit text entry |
 | `POST` / `GET` / `PUT` / `DELETE` | `/api/uploads`, `/api/uploads/<id>`, `/parts/<number>`, `/preview`, `/complete` | Session / Write Check | Chunked upload, thumbnail, completion, and cancel |
 | `GET` / `HEAD` | `/previews/<id>`, `/images/<id>/<filename>`, `/uploads/<id>/<filename>` | Session | Thumbnail, image preview, and file download |
-| `POST` / `DELETE` | `/api/history/<id>/share` | Write Check | Create, replace, or revoke temporary link |
-| `GET` / `HEAD` | `/s/<code>` | Public | Temporary short-link download (supports Range) |
+| `POST` / `DELETE` | `/api/history/<id>/share` | Write Check | Create (returns readable `url` for display/copy and short `qrUrl` for QR), replace, or revoke temporary link |
+| `GET` / `HEAD` | `/s/<code>/<filename>` | Public | Temporary short-link download (supports Range; tolerates truncation within the filename segment or to `/s/<code>`) |
 | `DELETE` / `POST` | `/api/history/<id>`, `/api/clear_history` | Write Check | Delete single item or clear history |
 
 ## Project Structure & Commands

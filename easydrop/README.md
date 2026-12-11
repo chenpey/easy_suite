@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-当前版本：`1.5.0`
+当前版本：`1.6.0`
 
 基于 Cloudflare Workers 的跨设备文本与文件中转站，结合 D1 数据库与私有 R2 对象存储，通过同一 HTTPS 地址在电脑、手机和平板间安全交换内容。
 
@@ -127,8 +127,8 @@ bash deploy.sh
 | `POST` | `/api/text` | 写校验 | 提交文本分享 |
 | `POST` / `GET` / `PUT` / `DELETE` | `/api/uploads`、`/api/uploads/<id>`、`/parts/<number>`、`/preview`、`/complete` | 会话/写校验 | 分片上传、缩略图、合并与取消 |
 | `GET` / `HEAD` | `/previews/<id>`、`/images/<id>/<filename>`、`/uploads/<id>/<filename>` | 会话 | 缩略图、原图预览与文件下载 |
-| `POST` / `DELETE` | `/api/history/<id>/share` | 写校验 | 创建、替换或撤销临时链接 |
-| `GET` / `HEAD` | `/s/<code>` | 公开 | 临时短链下载（支持 Range） |
+| `POST` / `DELETE` | `/api/history/<id>/share` | 写校验 | 创建（返回展示/复制用 `url` 与扫码用短链 `qrUrl`）、替换或撤销临时链接 |
+| `GET` / `HEAD` | `/s/<code>/<filename>` | 公开 | 临时短链下载（支持 Range，兼容文件名段内截断及 `/s/<code>`） |
 | `DELETE` / `POST` | `/api/history/<id>`、`/api/clear_history` | 写校验 | 删除单条记录或清空历史 |
 
 ## 项目结构与命令

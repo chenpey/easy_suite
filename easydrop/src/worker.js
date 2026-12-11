@@ -26,7 +26,11 @@ const publicAssets = new Map([
 const hashedAssetPath = /^\/assets\/(?:app-[a-f0-9]+\.js|style-[a-f0-9]+\.css)$/;
 const publicAssetPath = (path) => publicAssets.get(path) || (hashedAssetPath.test(path) ? path : null);
 const imageTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"]);
-const temporaryShareCode = /^[0-9A-Za-z]{10}$/;
+const temporaryShareCode = /^[0-9A-Za-z]{16}$/;
+// 以下三个路径匹配工具同时服务于路由分发、统一 404 收口与异常日志脱敏，修改时必须保持同步。
+const temporaryShortPath = /^\/s(?:\/|$)/i;
+const retiredSharePath = /^\/shared(?:\/|$)/i;
+const isTemporarySharePath = (path) => temporaryShortPath.test(path) || retiredSharePath.test(path);
 const recoveryCodeToken = /^[a-f0-9]{64}$/;
 const imageExtensions = new Map([
   ["jpg", "image/jpeg"],
@@ -45,6 +49,67 @@ const sha256 = async (value) => Array.from(
 function validFilename(name) {
   return typeof name === "string" && Boolean(name.trim()) && encoder.encode(name).length <= 255 &&
     ![".", ".."].includes(name) && !/[\/\\\u0000-\u001f\u007f]/.test(name);
+}
+
+function encodeReadablePathSegment(name) {
+  return name.replace(
+    /[\s%#?"<>`{}|^\[\]\/\\\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
+    (char) => encodeURIComponent(char),
+  );
+}
+
+function decodeSegment(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function decodeTruncatedShareName(raw) {
+  const decoded = decodeSegment(raw);
+  if (decoded !== null) return decoded;
+  // 仅允许剥离尾部不完整的 %X 以及符合 RFC 3629 的被截断多字节 UTF-8 尾缀；
+  // 拒绝孤立续字节（%80 等）、非法字节（%FF/%C0）及非法首-续配对（%E0%80/%ED%A0/%F0%80/%F4%90）。
+  // 手工构造的畸形尾缀（如 %E6%0）仍按容忍处理：效果等价于只保留短码，访问范围不超过 /s/<code>。
+  const trimmed = raw.replace(/%[0-9A-Fa-f]?$/, "");
+  if (!trimmed) return null;
+  const reparsed = decodeSegment(trimmed);
+  if (reparsed !== null) {
+    // %8-%B 只可能是续字节的后半，剥离后仍能解码说明前面没有未闭合的首字节，按非法编码拒收。
+    return /%[89ABab]$/.test(raw) ? null : reparsed;
+  }
+  const continuations = [];
+  let cursor = trimmed;
+  while (continuations.length < 2) {
+    const tail = /%([0-9A-Fa-f]{2})$/.exec(cursor);
+    if (!tail) break;
+    const byte = parseInt(tail[1], 16);
+    if (byte < 0x80 || byte > 0xbf) break;
+    continuations.unshift(byte);
+    cursor = cursor.slice(0, -3);
+  }
+  const leadMatch = /%([0-9A-Fa-f]{2})$/.exec(cursor);
+  if (!leadMatch) return null;
+  const lead = parseInt(leadMatch[1], 16);
+  const count = continuations.length;
+  const validTail =
+    (lead >= 0xc2 && lead <= 0xdf && count === 0) ||
+    (lead === 0xe0 && (count === 0 || (count === 1 && continuations[0] >= 0xa0))) ||
+    (((lead >= 0xe1 && lead <= 0xec) || (lead >= 0xee && lead <= 0xef)) && count <= 1) ||
+    (lead === 0xed && (count === 0 || (count === 1 && continuations[0] <= 0x9f))) ||
+    (lead === 0xf0 && (count === 0 || continuations[0] >= 0x90)) ||
+    (lead >= 0xf1 && lead <= 0xf3 && count <= 2) ||
+    (lead === 0xf4 && (count === 0 || continuations[0] <= 0x8f));
+  if (!validTail) return null;
+  const rest = cursor.slice(0, -3);
+  return rest ? decodeSegment(rest) : null;
+}
+
+// 保留原始 startsWith 与 NFC 归一化双分支：不可简化为仅比 NFC，否则 NFD 名截断在基字母与组合符之间（如 cafe\u0301.txt → cafe）会误判 404。
+function matchesShareNamePrefix(actualName, requestedName) {
+  return actualName.startsWith(requestedName) ||
+    actualName.normalize("NFC").startsWith(requestedName.normalize("NFC"));
 }
 
 function decodeFilename(value) {
@@ -974,17 +1039,23 @@ async function viewImage(request, env, id, expectedName, ownerUserId) {
   return new Response(request.method === "HEAD" ? null : object.body, { status: range ? 206 : 200, headers });
 }
 
-async function temporaryDownload(request, env, code) {
+async function temporaryDownload(request, env, code, rawName = "") {
   if (!temporaryShareCode.test(code || "")) {
     throw new HttpError(404, "Temporary file link not found or expired.");
   }
-  // file_shares.token_hash 复用存放 10 位 base62 分享短码的 SHA-256 摘要，避免数据库泄露明文短码。
+  const requestedName = rawName ? decodeTruncatedShareName(rawName) : "";
+  if (requestedName === null) {
+    throw new HttpError(404, "Temporary file link not found or expired.");
+  }
+  // file_shares.token_hash 复用存放 16 位 base62 分享短码的 SHA-256 摘要，避免数据库泄露明文短码。
   const item = await env.DB.prepare(
     `SELECT i.id, i.name, i.size
      FROM file_shares s JOIN items i ON i.id = s.item_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND i.type = 'file' AND i.state = 'ready'`,
   ).bind(await digest(code), now()).first();
-  if (!item) throw new HttpError(404, "Temporary file link not found or expired.");
+  if (!item || (requestedName && !matchesShareNamePrefix(item.name, requestedName))) {
+    throw new HttpError(404, "Temporary file link not found or expired.");
+  }
   return download(request, env, item.id, item.name, null, item);
 }
 
@@ -995,7 +1066,7 @@ async function createTemporaryShare(request, env, id, session) {
     throw new HttpError(400, "Temporary access duration must be an integer from 1 to 168 hours.");
   }
   const item = await env.DB.prepare(
-    `SELECT id FROM items
+    `SELECT id, name FROM items
      WHERE id = ? AND owner_user_id = ? AND type = 'file' AND state = 'ready'`,
   ).bind(id, session.user_id).first();
   if (!item) throw new HttpError(404, "File not found.");
@@ -1010,9 +1081,11 @@ async function createTemporaryShare(request, env, id, session) {
     ).bind(await digest(code), id, expiresAt, timestamp),
     revision(env, session.user_id),
   ]);
+  const origin = new URL(request.url).origin;
   return json({
     success: true,
-    url: new URL(`/s/${code}`, request.url).href,
+    url: `${origin}/s/${code}/${encodeReadablePathSegment(item.name)}`,
+    qrUrl: `${origin}/s/${code}`,
     expiresAt,
   }, 201);
 }
@@ -1209,12 +1282,12 @@ async function route(request, env, ctx, responseState) {
   if ((method === "GET" || method === "HEAD") && publicPath) {
     return asset(request, env, publicPath);
   }
-  if ((method === "GET" || method === "HEAD") && path.startsWith("/s/")) {
-    const match = /^\/s\/([0-9A-Za-z]{10})$/.exec(path);
-    return temporaryDownload(request, env, match?.[1]);
+  if ((method === "GET" || method === "HEAD") && temporaryShortPath.test(path)) {
+    const match = /^\/s\/([0-9A-Za-z]{16})(?:\/([^/?#]*))?$/.exec(path);
+    return temporaryDownload(request, env, match?.[1], match?.[2]);
   }
   // 旧分享链接已退役，未登录访问直接固定 404，避免落入鉴权返回 401 误导接收方。
-  if ((method === "GET" || method === "HEAD") && path.startsWith("/shared/")) {
+  if ((method === "GET" || method === "HEAD") && retiredSharePath.test(path)) {
     throw new HttpError(404, "Temporary file link not found or expired.");
   }
   if ((method === "GET" || method === "HEAD") && ["/", "/index.html"].includes(path)) {
@@ -1441,12 +1514,12 @@ export default {
     } catch (error) {
       const path = new URL(request.url).pathname;
       const known = error instanceof HttpError;
-      const temporaryShareMiss = known && error.status === 404 &&
-        (path.startsWith("/s/") || path.startsWith("/shared/"));
+      const temporaryShareMiss = known && error.status === 404 && isTemporarySharePath(path);
       const unauthenticatedDownload = known && error.status === 401 && path.startsWith("/uploads/");
       const minimalError = temporaryShareMiss || unauthenticatedDownload;
       const requestId = minimalError ? null : crypto.randomUUID();
-      if (!known) console.error(JSON.stringify({ requestId, method: request.method, path }), error);
+      const logPath = isTemporarySharePath(path) ? "/s/[redacted]" : path;
+      if (!known) console.error(JSON.stringify({ requestId, method: request.method, path: logPath }), error);
       const body = {
         success: false,
         message: temporaryShareMiss ? "Temporary file link not found or expired."

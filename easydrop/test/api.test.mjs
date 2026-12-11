@@ -799,7 +799,8 @@ test("multipart upload supports duplicate names, Unicode, empty files and authen
 
 test("temporary short links enforce duration, replace old codes and download without authentication", async () => {
   await signIn();
-  const uploaded = await uploadFile("temporary.txt", "temporary file contents");
+  const filename = "2026年报告 #1.txt";
+  const uploaded = await uploadFile(filename, "temporary file contents");
   const { id } = await uploaded.json();
   for (const hours of [0, 169, 1.5, "24", null]) {
     const invalid = await jsonRequest(`/api/history/${id}/share`, { hours }, true);
@@ -811,11 +812,12 @@ test("temporary short links enforce duration, replace old codes and download wit
   const created = await jsonRequest(`/api/history/${id}/share`, { hours: 1 }, true);
   assert.equal(created.status, 201, await created.clone().text());
   const first = await created.json();
+  assert.match(first.url, new RegExp(`^${origin.replaceAll(".", "\\.")}/s/[0-9A-Za-z]{16}/2026年报告%20%231\\.txt$`));
   const firstUrl = new URL(first.url);
   const firstCode = firstUrl.pathname.split("/")[2];
   assert.equal(firstUrl.origin, origin);
-  assert.match(firstUrl.pathname, /^\/s\/[0-9A-Za-z]{10}$/);
-  assert.ok(!firstUrl.pathname.includes("temporary.txt"));
+  assert.equal(first.qrUrl, `${origin}/s/${firstCode}`);
+  assert.equal(decodeURIComponent(firstUrl.pathname.split("/")[3]), filename);
   assert.ok(first.expiresAt >= startedAt + 3600 && first.expiresAt <= Math.floor(Date.now() / 1000) + 3600);
   const stored = await db.prepare("SELECT * FROM file_shares WHERE item_id = ?").bind(id).first();
   assert.equal(stored.token_hash, await digest(firstCode));
@@ -823,21 +825,100 @@ test("temporary short links enforce duration, replace old codes and download wit
   const history = await (await request("/api/history", { authenticated: true })).json();
   assert.equal(history.items.find((item) => item.id === id).share_expires_at, first.expiresAt);
 
-  const publicDownload = await request(firstUrl.pathname);
-  assert.equal(publicDownload.status, 200);
-  assert.equal(await publicDownload.text(), "temporary file contents");
-  assert.equal(publicDownload.headers.get("Set-Cookie"), null);
-  assert.match(publicDownload.headers.get("Content-Disposition"), /temporary\.txt/);
+  // 端到端验证：用户复制的 IRI 经 URL 规范化后可直接下载，纯短码 qrUrl 同样可下载
+  for (const downloadPath of [firstUrl.pathname, new URL(first.qrUrl).pathname]) {
+    const res = await request(downloadPath);
+    assert.equal(res.status, 200, downloadPath);
+    assert.equal(await res.text(), "temporary file contents");
+    assert.equal(res.headers.get("Set-Cookie"), null);
+    assert.match(res.headers.get("Content-Disposition"), /%E5%B9%B4%E6%8A%A5%E5%91%8A/);
+  }
   const publicHead = await request(firstUrl.pathname, { method: "HEAD" });
   assert.equal(publicHead.status, 200);
   assert.equal(publicHead.headers.get("Content-Length"), "23");
   const publicRange = await request(firstUrl.pathname, { headers: { Range: "bytes=10-13" } });
   assert.equal(publicRange.status, 206);
   assert.equal(await publicRange.text(), "file");
-  assert.equal((await request(fileDownloadPath(id, "temporary.txt"))).status, 401);
+  assert.equal((await request(fileDownloadPath(id, filename))).status, 401);
 
-  // 大小写敏感：写入已知含字母的短码，避免断言依赖随机短码是否含字母
-  const caseCode = "CaseSensit";
+  // 兼容聊天软件截断：支持仅保留 16 位短码、末尾斜杠、真实文件名前缀，以及落在 %XX 或 UTF-8 字节中间的截断
+  for (const truncatedPath of [
+    `/s/${firstCode}`,
+    `/s/${firstCode}/`,
+    `/s/${firstCode}/2026`,
+    `/s/${firstCode}/2026%E5%B9%B`,
+    `/s/${firstCode}/2026%E5%B9%B4%E6%8`,
+    `/s/${firstCode}/2026%E5%B9%B4%E6%8A%A5%E5%91%8A%2`,
+  ]) {
+    const res = await request(truncatedPath);
+    assert.equal(res.status, 200, truncatedPath);
+    assert.equal(await res.text(), "temporary file contents");
+  }
+  // 拒绝无关伪造文件名、多余路径段、纯非法编码以及 /s /S /shared 变体（统一 404 不落 401）
+  for (const invalidPath of [
+    `/s/${firstCode}/fake.pdf`,
+    `/s/${firstCode}/2026/extra`,
+    `/s/${firstCode}/%E0%A4%A`,
+    `/s/${firstCode}/%2`,
+    `/s/${firstCode}/2026%ZZ`,
+    `/s/${firstCode}/2026%FF`,
+    `/s/${firstCode}/2026%C0`,
+    `/s/${firstCode}/2026%8`,
+    `/s/${firstCode}/2026%80`,
+    `/s/${firstCode}/2026%8A`,
+    `/s/${firstCode}/2026%80%80%80`,
+    `/s/${firstCode}/2026%E0%80`,
+    `/s/${firstCode}/2026%ED%A0`,
+    `/s/${firstCode}/2026%F0%80`,
+    `/s/${firstCode}/2026%F4%90`,
+    "/s",
+    `/S/${firstCode}`,
+    "/shared",
+  ]) {
+    const res = await request(invalidPath);
+    assert.equal(res.status, 404, invalidPath);
+    assert.deepEqual(await res.json(), {
+      success: false,
+      message: "Temporary file link not found or expired.",
+    });
+  }
+
+  // BiDi 控制符（如 RLO）必须被转义，防止复制链接出现扩展名视觉欺骗；NFD 文件名经 NFC 路径访问可正常下载
+  const bidiUpload = await uploadFile("report\u202egpj.exe", "bidi bytes");
+  const bidiShare = await (await jsonRequest(`/api/history/${(await bidiUpload.json()).id}/share`, { hours: 1 }, true)).json();
+  assert.ok(!bidiShare.url.includes("\u202e"));
+  assert.ok(bidiShare.url.includes("%E2%80%AE"));
+  assert.equal((await request(new URL(bidiShare.url).pathname)).status, 200);
+
+  // +, &, ; 作为可读路径段允许原样保留并正常端到端下载
+  const subDelimName = "a+b&c;1.txt";
+  const subDelimUpload = await uploadFile(subDelimName, "sub-delim bytes");
+  const subDelimShare = await (await jsonRequest(`/api/history/${(await subDelimUpload.json()).id}/share`, { hours: 1 }, true)).json();
+  assert.ok(subDelimShare.url.endsWith(`/${subDelimName}`));
+  const subDelimDownload = await request(new URL(subDelimShare.url).pathname);
+  assert.equal(subDelimDownload.status, 200);
+  assert.equal(await subDelimDownload.text(), "sub-delim bytes");
+
+  const nfdUpload = await uploadFile("cafe\u0301.txt", "nfd bytes");
+  const nfdShare = await (await jsonRequest(`/api/history/${(await nfdUpload.json()).id}/share`, { hours: 1 }, true)).json();
+  const nfdCode = new URL(nfdShare.qrUrl).pathname.split("/")[2];
+  for (const nfdPath of [
+    `/s/${nfdCode}/${encodeURIComponent("caf\u00e9.txt")}`,
+    `/s/${nfdCode}/cafe`,
+  ]) {
+    const nfdDownload = await request(nfdPath);
+    assert.equal(nfdDownload.status, 200, nfdPath);
+    assert.equal(await nfdDownload.text(), "nfd bytes");
+  }
+  const nfdMismatch = await request(`/s/${nfdCode}/cafa`);
+  assert.equal(nfdMismatch.status, 404);
+  assert.deepEqual(await nfdMismatch.json(), {
+    success: false,
+    message: "Temporary file link not found or expired.",
+  });
+
+  // 大小写敏感：写入已知含字母的 16 位短码，避免断言依赖随机短码是否含字母
+  const caseCode = "CaseSensitive16A";
   await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
     .bind(await digest(caseCode), id).run();
   assert.equal((await request(`/s/${caseCode}`)).status, 200);
@@ -847,14 +928,19 @@ test("temporary short links enforce duration, replace old codes and download wit
     success: false,
     message: "Temporary file link not found or expired.",
   });
+
+  // 显式写入一条未过期的旧 10 位短码哈希，验证路由正则确实拒收 10 位短码
   await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
-    .bind(await digest(firstCode), id).run();
-  const trailingPath = await request(`/s/${firstCode}/temporary.txt`);
-  assert.equal(trailingPath.status, 404);
-  assert.deepEqual(await trailingPath.json(), {
+    .bind(await digest("AbCdEf1234"), id).run();
+  const legacyTenCharLink = await request("/s/AbCdEf1234");
+  assert.equal(legacyTenCharLink.status, 404);
+  assert.deepEqual(await legacyTenCharLink.json(), {
     success: false,
     message: "Temporary file link not found or expired.",
   });
+
+  await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
+    .bind(await digest(firstCode), id).run();
 
   const replaced = await jsonRequest(`/api/history/${id}/share`, { hours: 168 }, true);
   assert.equal(replaced.status, 201);

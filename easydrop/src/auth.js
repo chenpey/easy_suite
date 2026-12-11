@@ -25,11 +25,11 @@ export const digest = async (value) => hex(await crypto.subtle.digest("SHA-256",
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const BASE62_LIMIT = 248; // 62 * 4：丢弃 >= 248 的字节，消除取模偏差
-const SHARE_CODE_LENGTH = 10;
+const SHARE_CODE_LENGTH = 16;
 
 export function randomShareCode() {
   let code = "";
-  const bytes = new Uint8Array(16);
+  const bytes = new Uint8Array(32);
   while (code.length < SHARE_CODE_LENGTH) {
     crypto.getRandomValues(bytes);
     for (const byte of bytes) {

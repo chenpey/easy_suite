@@ -212,7 +212,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(page.locator("#copy-notice")).toHaveText("已复制");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
 
-    const filename = `qa-${viewport.width}-${"long-name-".repeat(16)}.txt`;
+    const filename = `qa-${viewport.width}-中文 #1-${"long-name-".repeat(14)}.txt`;
     const imageName = `preview-${viewport.width}.png`;
     const imageBase64 = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -292,26 +292,51 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const temporaryDialog = page.locator("#temporary-share-dialog");
     await expect(temporaryDialog).toBeVisible();
     await temporaryDialog.getByRole("spinbutton", { name: "有效时长（小时）" }).fill("2");
+    const shareResponsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && /^\/api\/history\/[^/]+\/share$/.test(new URL(response.url()).pathname));
     await temporaryDialog.getByRole("button", { name: "创建链接" }).click();
+    const sharePayload = await (await shareResponsePromise).json();
+    expect(sharePayload.qrUrl).toMatch(/^https?:\/\/[^/]+\/s\/[0-9A-Za-z]{16}$/);
+    // 定位块 >= 35px 的前提是 qrUrl 落在 V3（<= 42 字节）；V4（43-62 字节）仍约 35-37px，>= 63 字节（V5+）会跌破 35px，两个阈值需同步调整。
+    expect(sharePayload.qrUrl.length).toBeLessThanOrEqual(42);
+    expect(sharePayload.url).toContain("中文%20%231");
     await expect(page.locator("#notice")).toHaveText("临时链接已创建");
     const temporaryLink = temporaryDialog.locator("#temporary-share-url");
     const temporaryUrl = await temporaryLink.getAttribute("href");
+    const temporaryDisplayUrl = await temporaryLink.textContent();
     const temporaryLinkUrl = new URL(temporaryUrl);
-    expect(temporaryLinkUrl.pathname).toMatch(/^\/s\/[0-9A-Za-z]{10}$/);
+    expect(temporaryLinkUrl.pathname).toMatch(/^\/s\/[0-9A-Za-z]{16}\/[^/]+$/);
+    expect(decodeURIComponent(temporaryLinkUrl.pathname.split("/")[3])).toBe(filename);
+    expect(temporaryDisplayUrl).toContain("中文%20%231");
+    expect(temporaryDisplayUrl).not.toBe(temporaryUrl);
     await expect(temporaryLink).not.toHaveAttribute("target", "_blank");
     await expect(temporaryLink).toHaveAttribute("download", filename);
     await expect(temporaryDialog.locator("#temporary-share-status")).toContainText("当前链接有效至");
+    // 通过左上角定位块（恒为 7 个模块宽）像素宽度断言画布实际编码的是短 qrUrl 而非长文件名 url
     await expect.poll(() => temporaryDialog.locator("#temporary-share-qr").evaluate((canvas) => {
-      const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-      let dark = 0;
-      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 100 && pixels[i + 3] > 0) dark++;
-      return dark;
-    })).toBeGreaterThan(100);
+      const { width, height } = canvas;
+      const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+      const isDark = (x, y) => {
+        const i = (y * width + x) * 4;
+        return pixels[i] < 100 && pixels[i + 3] > 0;
+      };
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (!isDark(x, y)) continue;
+          let run = 0;
+          while (x + run < width && isDark(x + run, y)) run++;
+          return run;
+        }
+      }
+      return 0;
+    })).toBeGreaterThanOrEqual(35);
     const copyTemporaryLink = temporaryDialog.getByRole("button", { name: "复制链接" });
     await copyTemporaryLink.click();
     await expect(temporaryDialog.locator("#temporary-share-notice")).toBeVisible();
     await expect(temporaryDialog.locator("#temporary-share-notice")).toHaveText("已复制");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(temporaryUrl);
+    const copiedTemporaryUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedTemporaryUrl).toBe(temporaryDisplayUrl);
+    expect(copiedTemporaryUrl).toContain("中文%20%231");
     await page.screenshot({ path: `test-results/temporary-share-${viewport.width}.png` });
     const temporaryDownloadPromise = page.waitForEvent("download");
     await temporaryLink.click();
