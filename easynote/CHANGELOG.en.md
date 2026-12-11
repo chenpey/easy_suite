@@ -2,6 +2,12 @@
 
 Full release history. The latest release is summarized in the [README](README.md).
 
+## 1.7.1 (2026-12-11)
+
+- Read-only share expiry now offers five choices: 1 hour, 1 day, 1 week (default), 1 month and 1 year, shared by the create dialog and the share-management extension dropdown; extension still adds to the current expiry.
+- Permanent shares are gone: the server limit widens from 720 to 8760 hours (1 year) and `expiresInHours: null` now returns 400 on create and extension.
+- Share management, the public share page and the shared types drop the permanent branches, together with the related styles and Chinese/English strings.
+
 ## 1.7.0 (2026-12-10)
 
 - Read-only share links moved from `/shared/<64 hex>` to `/s/<16 base62 characters>`, cutting the path from 72 to 19 characters; the public image and attachment links inside a shared note shrink the same way, with unchanged fetching and download behaviour.

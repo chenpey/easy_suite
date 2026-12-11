@@ -103,7 +103,7 @@ export interface UserAccount {
 
 export interface NoteShare {
   createdAt: number;
-  expiresAt: number | null;
+  expiresAt: number;
 }
 
 export interface ManagedNoteShare extends NoteShare {
@@ -118,7 +118,7 @@ export interface SharedNote {
   content: string;
   tags: string[];
   updatedAt: number;
-  expiresAt: number | null;
+  expiresAt: number;
 }
 
 export interface ClientConfig {

@@ -1459,7 +1459,6 @@ dialog.share-management-dialog { width: min(720px, calc(100% - 28px)); }
 .share-management-actions { display: flex; align-items: center; gap: 7px; }
 .share-management-actions select { height: 32px; padding: 5px 8px; font-size: 12px; }
 .share-management-actions button { min-height: 32px; padding: 5px 8px; white-space: nowrap; }
-.share-permanent { display: inline-flex; align-items: center; gap: 5px; color: var(--success); font-size: 12px; }
 .user-create-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 110px auto; gap: 8px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .user-create-form h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; }
 .user-list { max-height: 48dvh; overflow-y: auto; }

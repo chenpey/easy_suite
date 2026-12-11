@@ -155,9 +155,9 @@ export const api = {
     request<{ tasks: NoteTask[]; nextCursor: string | null }>(`/api/tasks?${new URLSearchParams({ limit: '50', ...(cursor === null ? {} : { cursor }) })}`),
   noteShares: () => request<{ shares: ManagedNoteShare[] }>('/api/shares'),
   noteShare: (id: string) => request<{ share: NoteShare | null }>(`/api/notes/${id}/share`),
-  createNoteShare: (id: string, expiresInHours: number | null) =>
+  createNoteShare: (id: string, expiresInHours: number) =>
     request<{ share: NoteShare; url: string }>(`/api/notes/${id}/share`, 'POST', { expiresInHours }),
-  extendNoteShare: (id: string, expiresInHours: number | null) =>
+  extendNoteShare: (id: string, expiresInHours: number) =>
     request<{ share: NoteShare }>(`/api/notes/${id}/share`, 'PATCH', { expiresInHours }),
   revokeNoteShare: (id: string) => request<{ ok: true }>(`/api/notes/${id}/share`, 'DELETE', {}),
   sharedNote: (code: string) =>

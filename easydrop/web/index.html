@@ -111,9 +111,14 @@
     <p id="temporary-share-file"></p>
     <p id="temporary-share-status" class="muted"></p>
     <form id="temporary-share-form">
-      <label for="temporary-share-hours" data-i18n="duration_hours">有效时长（小时）</label>
+      <label for="temporary-share-hours" data-i18n="expiration">有效期</label>
       <div class="temporary-share-duration">
-        <input id="temporary-share-hours" type="number" min="1" max="168" step="1" value="24" required>
+        <select id="temporary-share-hours">
+          <option value="1" data-i18n="duration_1h">1 小时</option>
+          <option value="24" data-i18n="duration_1d" selected>1 天</option>
+          <option value="168" data-i18n="duration_1w">1 周</option>
+          <option value="720" data-i18n="duration_1m">1 个月</option>
+        </select>
         <button class="primary" type="submit"><i data-lucide="share-2"></i><span data-i18n="create_link">创建链接</span></button>
       </div>
     </form>

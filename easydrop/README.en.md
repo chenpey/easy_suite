@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Current Version: `1.6.0`
+Current Version: `1.6.1`
 
 A cross-device text and file transfer hub built on Cloudflare Workers, D1, and private R2 storage. Deploy once to exchange content across desktops, phones, and tablets over HTTPS.
 
@@ -26,7 +26,7 @@ A cross-device text and file transfer hub built on Cloudflare Workers, D1, and p
 
 - **Thumbnails & Previews**: Generates WebP thumbnails (up to 512 px) in parallel for JPEG, PNG, GIF, WebP, AVIF, and BMP images, stored in private R2 with in-app original image preview.
 - **HTTP Range Downloads**: Supports `GET`, `HEAD`, and single-range `Range` requests with `ETag`, `Last-Modified`, and attachment headers.
-- **Time-Limited Public Links**: Generate 1–168 hour login-free download short links and QR codes per file, replaceable or revocable at any time.
+- **Time-Limited Public Links**: Generate login-free download short links and QR codes valid for 1 hour, 1 day, 1 week, or 1 month per file, replaceable or revocable at any time.
 
 ### History Sync & Mobile PWA
 

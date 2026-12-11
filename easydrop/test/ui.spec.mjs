@@ -291,11 +291,18 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await file.getByRole("button", { name: "创建临时链接" }).click();
     const temporaryDialog = page.locator("#temporary-share-dialog");
     await expect(temporaryDialog).toBeVisible();
-    await temporaryDialog.getByRole("spinbutton", { name: "有效时长（小时）" }).fill("2");
+    const durationSelect = temporaryDialog.getByRole("combobox", { name: "有效期" });
+    await expect(durationSelect).toHaveValue("24");
+    await expect(durationSelect.locator("option")).toHaveText(["1 小时", "1 天", "1 周", "1 个月"]);
+    expect(await durationSelect.locator("option").evaluateAll((options) => options.map((option) => option.value)))
+      .toEqual(["1", "24", "168", "720"]);
+    await expect(durationSelect.locator('option[value="permanent"]')).toHaveCount(0);
+    await durationSelect.selectOption("168");
     const shareResponsePromise = page.waitForResponse((response) =>
       response.request().method() === "POST" && /^\/api\/history\/[^/]+\/share$/.test(new URL(response.url()).pathname));
     await temporaryDialog.getByRole("button", { name: "创建链接" }).click();
     const sharePayload = await (await shareResponsePromise).json();
+    expect((await shareResponsePromise).request().postDataJSON()).toEqual({ hours: 168 });
     expect(sharePayload.qrUrl).toMatch(/^https?:\/\/[^/]+\/s\/[0-9A-Za-z]{16}$/);
     // 定位块 >= 35px 的前提是 qrUrl 落在 V3（<= 42 字节）；V4（43-62 字节）仍约 35-37px，>= 63 字节（V5+）会跌破 35px，两个阈值需同步调整。
     expect(sharePayload.qrUrl.length).toBeLessThanOrEqual(42);

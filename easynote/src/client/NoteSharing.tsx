@@ -47,7 +47,7 @@ export function NoteSharing({ noteId, disabled, notify, reportError }: Props) {
   const create = async () => {
     setWorking(true);
     try {
-      const result = await api.createNoteShare(noteId, expiresInHours === 'permanent' ? null : Number(expiresInHours));
+      const result = await api.createNoteShare(noteId, Number(expiresInHours));
       setCopied(0);
       setShare(result.share);
       setUrl(result.url);
@@ -77,9 +77,7 @@ export function NoteSharing({ noteId, disabled, notify, reportError }: Props) {
   return <div className="note-sharing">
     {share && <div className="share-status">
       <Link2 size={17} />
-      <div><strong>{t('share_active')}</strong><span>{share.expiresAt === null
-        ? t('never_expires')
-        : t('share_until', new Date(share.expiresAt).toLocaleString(dateLocale()))}</span></div>
+      <div><strong>{t('share_active')}</strong><span>{t('share_until', new Date(share.expiresAt).toLocaleString(dateLocale()))}</span></div>
     </div>}
     {url && <div className="share-url" role="status">
       <input readOnly aria-label={t('share_readonly_link')} value={url} onFocus={(event) => event.currentTarget.select()} />
@@ -90,9 +88,9 @@ export function NoteSharing({ noteId, disabled, notify, reportError }: Props) {
     <label className="single-field">{t('expiration')}<select value={expiresInHours} onChange={(event) => setExpiresInHours(event.target.value)}>
       <option value="1">{t('hours_1')}</option>
       <option value="24">{t('days_1')}</option>
-      <option value="168">{t('days_7')}</option>
-      <option value="720">{t('days_30')}</option>
-      <option value="permanent">{t('permanent')}</option>
+      <option value="168">{t('weeks_1')}</option>
+      <option value="720">{t('months_1')}</option>
+      <option value="8760">{t('years_1')}</option>
     </select></label>
     <div className="dialog-actions">
       {share && <button className="danger" disabled={disabled || working} onClick={() => void revoke()}>

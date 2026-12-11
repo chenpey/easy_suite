@@ -782,7 +782,11 @@ test('a note share can be created, extended and cancelled from share management'
   expect(await page.getByRole('navigation', { name: '笔记分类' }).getByRole('button').allTextContents())
     .toEqual(['全部笔记', '任务中心', '归档', '分享', '回收站']);
   await page.getByRole('button', { name: '只读分享', exact: true }).click();
-  await expect(page.getByLabel('有效期').locator('option[value="permanent"]')).toHaveText('永久');
+  const shareExpiry = page.getByLabel('有效期');
+  await expect(shareExpiry).toHaveValue('168');
+  await expect(shareExpiry.locator('option')).toHaveText(['1 小时', '1 天', '1 周', '1 个月', '1 年']);
+  expect(await shareExpiry.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)))
+    .toEqual(['1', '24', '168', '720', '8760']);
   await page.getByLabel('有效期').selectOption('24');
   await page.getByRole('button', { name: '创建链接' }).click();
   const url = await page.getByLabel('只读分享链接').inputValue();
@@ -852,7 +856,12 @@ test('a note share can be created, extended and cancelled from share management'
   const manager = page.getByRole('dialog');
   await expect(manager.getByRole('heading', { name: '分享管理', exact: true })).toBeVisible();
   await expect(manager.getByRole('button', { name: title, exact: true })).toBeVisible();
-  await manager.getByLabel(`${title} 延期时长`).selectOption('24');
+  const extendDuration = manager.getByLabel(`${title} 延期时长`);
+  await expect(extendDuration).toHaveValue('168');
+  await expect(extendDuration.locator('option')).toHaveText(['延长 1 天', '延长 1 周', '延长 1 个月', '延长 1 年']);
+  expect(await extendDuration.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)))
+    .toEqual(['24', '168', '720', '8760']);
+  await extendDuration.selectOption('24');
   await manager.getByRole('button', { name: `延期 ${title}`, exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('分享有效期已延长');
   expect(await manager.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);

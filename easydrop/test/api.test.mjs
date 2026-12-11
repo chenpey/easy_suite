@@ -802,7 +802,7 @@ test("temporary short links enforce duration, replace old codes and download wit
   const filename = "2026年报告 #1.txt";
   const uploaded = await uploadFile(filename, "temporary file contents");
   const { id } = await uploaded.json();
-  for (const hours of [0, 169, 1.5, "24", null]) {
+  for (const hours of [0, 721, 1.5, "24", null]) {
     const invalid = await jsonRequest(`/api/history/${id}/share`, { hours }, true);
     assert.equal(invalid.status, 400, `${hours}`);
   }
@@ -942,10 +942,12 @@ test("temporary short links enforce duration, replace old codes and download wit
   await db.prepare("UPDATE file_shares SET token_hash = ? WHERE item_id = ?")
     .bind(await digest(firstCode), id).run();
 
-  const replaced = await jsonRequest(`/api/history/${id}/share`, { hours: 168 }, true);
+  const replaceStartedAt = Math.floor(Date.now() / 1000);
+  const replaced = await jsonRequest(`/api/history/${id}/share`, { hours: 720 }, true);
   assert.equal(replaced.status, 201);
   const second = await replaced.json();
   assert.notEqual(second.url, first.url);
+  assert.ok(second.expiresAt >= replaceStartedAt + 720 * 3600 && second.expiresAt <= Math.floor(Date.now() / 1000) + 720 * 3600);
   const replacedLink = await request(firstUrl.pathname);
   assert.equal(replacedLink.status, 404);
   assert.deepEqual(await replacedLink.json(), {

@@ -9,8 +9,8 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 <!-- versions:start -->
 | 项目 | 当前版本 |
 | --- | --- |
-| [EasyDrop](easydrop/) | `1.6.0` |
-| [EasyNote](easynote/) | `1.7.0` |
+| [EasyDrop](easydrop/) | `1.6.1` |
+| [EasyNote](easynote/) | `1.7.1` |
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 <!-- versions:end -->
@@ -31,7 +31,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 面向个人与小团队的自托管 Markdown 笔记应用，每个账号拥有独立数据空间。
 
-- **核心能力**：CodeMirror 6 即时渲染与源码/阅读模式、自动保存、目录与手动排序、任务中心、Obsidian/Markdown 导入导出、PDF 逐页预览导出、限时或永久只读分享、私有图片与附件、全文搜索、版本历史、离线笔记库、并发冲突合并及远程 MCP 接入。
+- **核心能力**：CodeMirror 6 即时渲染与源码/阅读模式、自动保存、目录与手动排序、任务中心、Obsidian/Markdown 导入导出、PDF 逐页预览导出、限时只读分享（1 小时至 1 年）、私有图片与附件、全文搜索、版本历史、离线笔记库、并发冲突合并及远程 MCP 接入。
 - **技术栈**：React、TypeScript、CodeMirror、pdfmake、PDF.js、Cloudflare Workers、D1、R2、Durable Object。
 - **运行与部署**：本地执行 `bash dev.sh`，生产执行 `bash deploy.sh`。
 

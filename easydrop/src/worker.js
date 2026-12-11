@@ -1062,8 +1062,8 @@ async function temporaryDownload(request, env, code, rawName = "") {
 async function createTemporaryShare(request, env, id, session) {
   if (!validId(id)) throw new HttpError(404, "File not found.");
   const data = await readJson(request, 1024);
-  if (!Number.isSafeInteger(data.hours) || data.hours < 1 || data.hours > 168) {
-    throw new HttpError(400, "Temporary access duration must be an integer from 1 to 168 hours.");
+  if (!Number.isSafeInteger(data.hours) || data.hours < 1 || data.hours > 720) {
+    throw new HttpError(400, "Temporary access duration must be an integer from 1 to 720 hours.");
   }
   const item = await env.DB.prepare(
     `SELECT id, name FROM items

@@ -273,7 +273,7 @@ function SharedPage({ code }: { code: string | null }) {
           <h1>{note.title || t('untitled_note')}</h1>
           <div className="document-meta">
             <time>{t('更新于 {0}', new Date(note.updatedAt).toLocaleString(dateLocale()))}</time>
-            <span>{note.expiresAt === null ? t('永久有效') : t('有效至 {0}', new Date(note.expiresAt).toLocaleString(dateLocale()))}</span>
+            <span>{t('有效至 {0}', new Date(note.expiresAt).toLocaleString(dateLocale()))}</span>
           </div>
           <Preview content={note.content} name={note.title} onImage={(src) => window.open(src, '_blank', 'noopener,noreferrer')} />
         </article>}

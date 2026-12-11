@@ -820,7 +820,7 @@ test('share codes look like unguessable base62 strings', () => {
   for (const code of codes) assert.match(code, /^[0-9A-Za-z]{16}$/);
 });
 
-test('read-only note shares can be listed, extended, made permanent and revoked', async () => {
+test('read-only note shares can be listed, extended and revoked', async () => {
   const note = await create({ title: '公开只读笔记', content: '仅可阅读' });
   const created = await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 24 });
   assert.equal(created.status, 201, await created.clone().text());
@@ -863,28 +863,27 @@ test('read-only note shares can be listed, extended, made permanent and revoked'
   assert.deepEqual((await publicResponse.json() as any).note.title, '公开只读笔记');
   assert.equal(publicResponse.headers.get('Cache-Control'), 'no-store');
 
-  const permanentResponse = await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: null });
-  assert.equal(permanentResponse.status, 201, await permanentResponse.clone().text());
-  const permanent = await permanentResponse.json() as any;
-  assert.equal(permanent.share.expiresAt, null);
-  const permanentToken = permanent.url.split('/').at(-1);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: null })).status, 400);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'PATCH', { expiresInHours: null })).status, 400);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 0 })).status, 400);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 8761 })).status, 400);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'PATCH', { expiresInHours: 0 })).status, 400);
+  assert.equal((await request(`/api/notes/${note.id}/share`, 'PATCH', { expiresInHours: 8761 })).status, 400);
+  const yearlyResponse = await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 8760 });
+  assert.equal(yearlyResponse.status, 201, await yearlyResponse.clone().text());
+  const yearly = await yearlyResponse.json() as any;
+  assert.equal(yearly.share.expiresAt, yearly.share.createdAt + 8760 * 3600_000);
+  const yearlyToken = yearly.url.split('/').at(-1);
+  const yearlyPublic = await request(`/api/public/shares/${yearlyToken}`, 'GET', undefined, {
+    Cookie: '', 'X-CSRF-Token': '',
+  });
+  assert.equal(yearlyPublic.status, 200);
+  assert.equal((await yearlyPublic.json() as any).note.expiresAt, yearly.share.expiresAt);
   assert.equal((await request(`/api/public/shares/${rawToken}`, 'GET', undefined, {
     Cookie: '', 'X-CSRF-Token': '',
   })).status, 404);
-  const permanentPublic = await request(`/api/public/shares/${permanentToken}`, 'GET', undefined, {
-    Cookie: '', 'X-CSRF-Token': '',
-  });
-  assert.equal(permanentPublic.status, 200);
-  assert.equal((await permanentPublic.json() as any).note.expiresAt, null);
-  assert.equal((await (await request(`/api/notes/${note.id}/share`)).json() as any).share.expiresAt, null);
-  assert.equal((await (await request('/api/shares')).json() as any).shares
-    .find((item: any) => item.noteId === note.id).expiresAt, null);
-
-  const permanentExtension = await request(`/api/notes/${note.id}/share`, 'PATCH', { expiresInHours: 24 });
-  assert.equal((await permanentExtension.json() as any).share.expiresAt, null);
-  assert.equal((await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 0 })).status, 400);
   assert.equal((await request(`/api/notes/${note.id}/share`, 'DELETE', {})).status, 200);
-  assert.equal((await request(`/api/public/shares/${permanentToken}`, 'GET', undefined, {
+  assert.equal((await request(`/api/public/shares/${yearlyToken}`, 'GET', undefined, {
     Cookie: '', 'X-CSRF-Token': '',
   })).status, 404);
 });

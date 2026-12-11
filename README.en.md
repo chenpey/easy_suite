@@ -9,8 +9,8 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 <!-- versions:start -->
 | Project | Current Version |
 | --- | --- |
-| [EasyDrop](easydrop/) | `1.6.0` |
-| [EasyNote](easynote/) | `1.7.0` |
+| [EasyDrop](easydrop/) | `1.6.1` |
+| [EasyNote](easynote/) | `1.7.1` |
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 <!-- versions:end -->
@@ -31,7 +31,7 @@ See [EasyDrop README](easydrop/README.en.md) for details.
 
 A self-hosted Markdown note application for individuals and small teams, with an isolated workspace per account.
 
-- **Key Capabilities**: CodeMirror 6 live preview alongside source and reading modes, autosave, folders and manual ordering, task center, Obsidian/Markdown import and export, paginated PDF export, time-limited or permanent read-only sharing, private images and attachments, full-text search, version history, offline notebook, three-way conflict merge, and remote MCP integration.
+- **Key Capabilities**: CodeMirror 6 live preview alongside source and reading modes, autosave, folders and manual ordering, task center, Obsidian/Markdown import and export, paginated PDF export, time-limited read-only sharing (1 hour to 1 year), private images and attachments, full-text search, version history, offline notebook, three-way conflict merge, and remote MCP integration.
 - **Tech Stack**: React, TypeScript, CodeMirror, pdfmake, PDF.js, Cloudflare Workers, D1, R2, Durable Object.
 - **Run & Deploy**: Run `bash dev.sh` locally, or `bash deploy.sh` for production.
 

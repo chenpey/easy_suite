@@ -93,8 +93,8 @@ body {
 .language-setting select { width: auto !important; min-width: 72px; text-align: right; text-align-last: right; cursor: pointer; }
 html[lang="en"] button, html[lang="en"] label, html[lang="en"] .modal-tab { overflow-wrap: anywhere; }
 
-button, input, textarea { font: inherit; }
-button, a, input, textarea, summary { -webkit-tap-highlight-color: transparent; }
+button, input, textarea, select { font: inherit; }
+button, a, input, textarea, select, summary { -webkit-tap-highlight-color: transparent; }
 button, a { touch-action: manipulation; }
 button, .file-picker, summary { cursor: pointer; }
 
