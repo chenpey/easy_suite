@@ -81,7 +81,7 @@ registerRoute(
   }),
 );
 
-// Client-side routes (including /shared/<token>) boot from the app shell; server endpoints never do.
+// Client-side routes (including /s/<code> and the retired /shared/<token>) boot from the app shell; server endpoints never do.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), {
   denylist: [
     /^\/api\//,

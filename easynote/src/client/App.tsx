@@ -9,6 +9,7 @@ import { AiAccess } from './AiAccess';
 import { Editor, Preview, toggleMarkdownTask, type EditorHandle, type EditorViewportAnchor } from './Editor';
 import { NoteSharing } from './NoteSharing';
 import { ShareManagement } from './ShareManagement';
+import { shareRoute } from './shareRoute';
 import { UserManagement } from './UserManagement';
 import { clearAccountStorage, forgetCachedSession, loadOfflineSession, cacheSession, loadMirroredNote } from './drafts';
 import { SUCCESS_FEEDBACK_DURATION_MS } from './feedbackConfig';
@@ -254,15 +255,16 @@ function canSharePdf(file: File) {
   }
 }
 
-function SharedPage({ token }: { token: string }) {
+function SharedPage({ code }: { code: string | null }) {
   const [note, setNote] = useState<SharedNote | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(code === null ? 'invalid' : '');
   useEffect(() => {
-    void api.sharedNote(token).then(({ note: value }) => {
+    if (code === null) return;
+    void api.sharedNote(code).then(({ note: value }) => {
       setNote(value);
       document.title = `${value.title || t('untitled_note')} · EasyNote`;
     }).catch((reason: unknown) => setError(String(reason)));
-  }, [token]);
+  }, [code]);
   return <main className="shared-page">
     <header><div className="brand"><BrandIcon size={25} /><span>EasyNote</span></div><span>{t('只读分享')}</span></header>
     {error ? <div className="shared-error"><h1>{t('链接不可用')}</h1><p>{t('分享链接不存在、已撤销或已经过期。')}</p></div> :
@@ -279,8 +281,9 @@ function SharedPage({ token }: { token: string }) {
 }
 
 export default function App() {
-  const shared = /^\/shared\/([a-f0-9]{64})$/.exec(window.location.pathname);
-  return shared ? <SharedPage token={shared[1]} /> : <PrivateApp />;
+  const route = shareRoute(window.location.pathname);
+  if (route === null) return <PrivateApp />;
+  return <SharedPage code={route.status === 'shared' ? route.code : null} />;
 }
 
 function PrivateApp() {

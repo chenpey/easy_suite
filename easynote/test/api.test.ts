@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
 import { createRuntime, testCsrf, testToken, testUserId, testPassword } from './runtime';
-import { digest } from '../src/worker/core';
+import { digest, shareCode } from '../src/worker/core';
 import { cleanup } from '../src/worker/images';
 import { passwordVerifier } from '../src/worker/auth';
 import { MAX_FOLDERS, MAX_POSITION, noteFingerprint, validPosition } from '../src/shared/types';
+import { privateFileId, privateImageId } from '../src/client/markdownResources';
 
 let instance: Awaited<ReturnType<typeof createRuntime>>;
 const origin = 'https://easynote.example.test';
@@ -812,13 +813,30 @@ test('task cursors retain tied rows and do not shift after edits or trashing a r
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test('share codes look like unguessable base62 strings', () => {
+  const codes = new Set(Array.from({ length: 500 }, () => shareCode()));
+  // A buffer that is refilled once and reused, or a fixed seed, repeats codes within a few draws.
+  assert.equal(codes.size, 500);
+  for (const code of codes) assert.match(code, /^[0-9A-Za-z]{16}$/);
+});
+
 test('read-only note shares can be listed, extended, made permanent and revoked', async () => {
   const note = await create({ title: '公开只读笔记', content: '仅可阅读' });
   const created = await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 24 });
   assert.equal(created.status, 201, await created.clone().text());
   const share = await created.json() as any;
-  assert.match(share.url, /^https:\/\/easynote\.example\.test\/shared\/[a-f0-9]{64}$/);
+  assert.match(share.url, /^https:\/\/easynote\.example\.test\/s\/[0-9A-Za-z]{16}$/);
   const rawToken = share.url.split('/').at(-1);
+  const publicGet = (path: string) => request(path, 'GET', undefined, { Cookie: '', 'X-CSRF-Token': '' });
+  assert.equal((await publicGet(`/api/public/shares/${rawToken}/`)).status, 404);
+  // 码大小写敏感：用已知含字母的码入库，不依赖随机码是否含字母
+  const caseNote = await create({ title: '大小写分享', content: '大小写' });
+  const caseCode = 'Ab3dE6gH9jK2mN5p';
+  await instance.db.prepare('INSERT INTO note_shares(token_hash,note_id,expires_at,created_at) VALUES(?,?,?,?)')
+    .bind(await digest(caseCode), caseNote.id, Date.now() + 86_400_000, Date.now()).run();
+  assert.equal((await publicGet(`/api/public/shares/${caseCode}`)).status, 200);
+  assert.equal((await publicGet(`/api/public/shares/${caseCode.toLowerCase()}`)).status, 404);
+  await instance.db.prepare('DELETE FROM note_shares WHERE note_id=?').bind(caseNote.id).run();
   const listed = await (await request('/api/shares')).json() as any;
   assert.deepEqual(
     listed.shares.find((item: any) => item.noteId === note.id),
@@ -869,6 +887,49 @@ test('read-only note shares can be listed, extended, made permanent and revoked'
   assert.equal((await request(`/api/public/shares/${permanentToken}`, 'GET', undefined, {
     Cookie: '', 'X-CSRF-Token': '',
   })).status, 404);
+});
+
+test('public share resources resolve under the share code prefix', async () => {
+  const imageId = randomUUID();
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
+  const uploaded = await instance.runtime.dispatchFetch(`${origin}/api/images/${imageId}`, {
+    method: 'PUT', headers: {
+      Origin: origin, Cookie: `__Host-easynote=${testToken}`, 'X-CSRF-Token': testCsrf,
+      'Content-Type': 'image/png', 'X-Filename': encodeURIComponent('分享图.png'),
+    }, body: bytes,
+  });
+  assert.equal(uploaded.status, 201);
+  const fileId = randomUUID();
+  const attachment = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+  const uploadedFile = await instance.runtime.dispatchFetch(`${origin}/api/files/${fileId}`, {
+    method: 'PUT', headers: {
+      Origin: origin, Cookie: `__Host-easynote=${testToken}`, 'X-CSRF-Token': testCsrf,
+      'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent('分享附件.pdf'),
+    }, body: attachment,
+  });
+  assert.equal(uploadedFile.status, 201);
+  const note = await create({
+    title: '带图片与附件的只读分享',
+    content: `![分享图](/api/images/${imageId})\n\n[附件](/api/files/${fileId})`,
+  });
+  const created = await request(`/api/notes/${note.id}/share`, 'POST', { expiresInHours: 24 });
+  assert.equal(created.status, 201, await created.clone().text());
+  const code = (await created.json() as any).url.split('/').at(-1) as string;
+  assert.match(code, /^[0-9A-Za-z]{16}$/);
+  const publicGet = (path: string) => request(path, 'GET', undefined, { Cookie: '', 'X-CSRF-Token': '' });
+  const shared = await (await publicGet(`/api/public/shares/${code}`)).json() as any;
+  assert.ok(shared.note.content.includes(`/api/public/shares/${code}/images/${imageId}`));
+  assert.ok(shared.note.content.includes(`/api/public/shares/${code}/files/${fileId}`));
+  const image = await publicGet(`/api/public/shares/${code}/images/${imageId}`);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('Content-Type'), 'image/png');
+  const file = await publicGet(`/api/public/shares/${code}/files/${fileId}`);
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get('Content-Disposition') ?? '', /^attachment;/);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), attachment);
+  // Reads the server's real prefixes back through the client matchers, so a code-length drift fails here.
+  assert.equal(privateImageId(`/api/public/shares/${code}/images/${imageId}`), imageId);
+  assert.equal(privateFileId(`/api/public/shares/${code}/files/${fileId}`), fileId);
 });
 
 test('incremental sync emits current notes and purge tombstones', async () => {

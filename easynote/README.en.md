@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Current Version: `1.6.2`
+Current Version: `1.7.0`
 
 A self-hosted Markdown note application for individuals and small teams. The frontend is built with React 19 + TypeScript + Vite as an installable PWA; the backend runs on a Cloudflare Worker serving APIs, remote MCP, OAuth, and static assets; D1 stores accounts and notes, R2 stores private images and attachments, a Durable Object broadcasts change signals, and a Cron trigger cleans expired data hourly.
 
@@ -102,7 +102,7 @@ Browser write endpoints verify same-origin `Origin` and `X-CSRF-Token`; AI endpo
 | `GET /api/events`, `GET /api/sync`, `GET /api/sync/cursor` | WebSocket change notifications and incremental sync |
 | `GET /api/notes`, `POST/GET/PUT/DELETE /api/notes/:id`, `GET /api/tasks` | Note CRUD, search, and Task Center |
 | `GET /api/notes/:id/versions`, `backlinks`, `GET /api/tags`, `POST /api/notes/duplicates` | Version history, backlinks, tags, and duplicate check |
-| `GET /api/shares`, `GET/POST/PATCH/DELETE /api/notes/:id/share`, `GET /api/public/shares/:token` | Read-only share management and public access |
+| `GET /api/shares`, `GET/POST/PATCH/DELETE /api/notes/:id/share`, `GET /api/public/shares/:code`, `GET /api/public/shares/:code/(images\|files)/:id` | Read-only share management and public access |
 | `PUT/GET /api/images/:id`, `PUT/GET /api/files/:id` | Private image and attachment upload/download |
 | `GET/POST/DELETE /api/integrations/tokens`, `GET/POST/PUT /api/integrations/notes*` | AI token management and controlled note access |
 

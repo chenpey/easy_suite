@@ -111,5 +111,23 @@ export async function readJson(request: Request, max = 8192): Promise<Record<str
 export const hex = (value: ArrayBuffer) =>
   [...new Uint8Array(value)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 export const token = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+// 4 * 62 = 248: discarding bytes at or above it keeps code % 62 uniform.
+const BASE62_LIMIT = BASE62.length * 4;
+const SHARE_CODE_LENGTH = 16;
+// 16 base62 characters carry 95.27 bits, so a leaked-link search stays infeasible without rate limits.
+export function shareCode(): string {
+  let code = '';
+  const bytes = new Uint8Array(32);
+  while (code.length < SHARE_CODE_LENGTH) {
+    crypto.getRandomValues(bytes);
+    for (const byte of bytes) {
+      if (byte >= BASE62_LIMIT) continue;
+      code += BASE62[byte % BASE62.length];
+      if (code.length === SHARE_CODE_LENGTH) break;
+    }
+  }
+  return code;
+}
 export const digest = async (value: string | Uint8Array) =>
   hex(await crypto.subtle.digest('SHA-256', typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value)));

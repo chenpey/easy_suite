@@ -2,6 +2,13 @@
 
 Full release history. The latest release is summarized in the [README](README.md).
 
+## 1.7.0 (2026-12-10)
+
+- Read-only share links moved from `/shared/<64 hex>` to `/s/<16 base62 characters>`, cutting the path from 72 to 19 characters; the public image and attachment links inside a shared note shrink the same way, with unchanged fetching and download behaviour.
+- Share codes are 16 base62 characters (about 95.27 bits) and are still stored as a SHA-256 digest in `note_shares.token_hash`; the schema, indexes and dependencies are unchanged, so no database migration is needed. Revocation, extension, permanent shares and expiry cleanup behave exactly as before.
+- Every old `/shared/` link stops working: shares created before the upgrade still show as active in share management until they expire, but their links no longer open. Cancel and recreate them.
+- Any share path other than `/s/<code>` (truncated, over-long, legacy format, `/s`) now shows the unavailable notice instead of the login page.
+
 ## 1.6.2 (2026-11-17)
 
 - Streamlined and refined Chinese and English README and topic docs with positive framing.

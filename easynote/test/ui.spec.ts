@@ -786,7 +786,7 @@ test('a note share can be created, extended and cancelled from share management'
   await page.getByLabel('有效期').selectOption('24');
   await page.getByRole('button', { name: '创建链接' }).click();
   const url = await page.getByLabel('只读分享链接').inputValue();
-  expect(url).toMatch(/\/shared\/[a-f0-9]{64}$/);
+  expect(url).toMatch(/\/s\/[0-9A-Za-z]{16}$/);
   const sharingDialog = page.locator('dialog[open]');
   const creationNotice = sharingDialog.locator('.dialog-feedback-anchor > .toast');
   await expect(creationNotice).toHaveText('只读分享链接已创建');
@@ -831,6 +831,18 @@ test('a note share can be created, extended and cancelled from share management'
     const top = element.getBoundingClientRect().top;
     return top >= 0 && top < 120;
   })).toBe(true);
+  // 非精确码形的分享路径显示「链接不可用」而不是登录表单，且不会请求公开接口。
+  const invalid = await anonymous.newPage();
+  const shareLookups: string[] = [];
+  invalid.on('request', (request) => {
+    if (request.url().includes('/api/public/shares/')) shareLookups.push(request.url());
+  });
+  const sharePath = new URL(url).pathname;
+  for (const path of ['/s', '/s/abc', `${sharePath}x`, `${sharePath}/`, `/shared/${'a'.repeat(64)}`, sharePath.replace('/s/', '/S/')]) {
+    await invalid.goto(path);
+    await expect(invalid.getByRole('heading', { name: '链接不可用' })).toBeVisible();
+  }
+  expect(shareLookups).toEqual([]);
   await anonymous.close();
 
   await sharingDialog.getByRole('button', { name: '关闭', exact: true }).click();
@@ -848,7 +860,7 @@ test('a note share can be created, extended and cancelled from share management'
   await manager.getByRole('button', { name: `取消分享 ${title}`, exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('分享已取消');
   await expect(manager.getByText('暂无正在分享的笔记', { exact: true })).toBeVisible();
-  expect((await page.request.get(url.replace('/shared/', '/api/public/shares/'))).status()).toBe(404);
+  expect((await page.request.get(url.replace('/s/', '/api/public/shares/'))).status()).toBe(404);
 });
 
 test('success feedback expires after two seconds and restarts while failures stay dismissible', async ({ page }) => {

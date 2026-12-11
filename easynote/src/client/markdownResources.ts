@@ -1,7 +1,7 @@
 import { idPattern } from '../shared/types';
 
-const imagePath = /^(?:\/api\/images\/|\/api\/public\/shares\/[a-f0-9]{64}\/images\/)([0-9a-f-]{36})$/i;
-const filePath = /^(?:\/api\/files\/|\/api\/public\/shares\/[a-f0-9]{64}\/files\/)([0-9a-f-]{36})$/i;
+const imagePath = /^(?:\/api\/images\/|\/api\/public\/shares\/[0-9A-Za-z]{16}\/images\/)([0-9a-f-]{36})$/i;
+const filePath = /^(?:\/api\/files\/|\/api\/public\/shares\/[0-9A-Za-z]{16}\/files\/)([0-9a-f-]{36})$/i;
 
 // Shared with Preview: the editor's live preview must not accept a wider set of media paths than reading does.
 export function privateImageId(source: string): string | null {

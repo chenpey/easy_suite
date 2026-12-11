@@ -160,8 +160,8 @@ export const api = {
   extendNoteShare: (id: string, expiresInHours: number | null) =>
     request<{ share: NoteShare }>(`/api/notes/${id}/share`, 'PATCH', { expiresInHours }),
   revokeNoteShare: (id: string) => request<{ ok: true }>(`/api/notes/${id}/share`, 'DELETE', {}),
-  sharedNote: (shareToken: string) =>
-    request<{ note: SharedNote }>(`/api/public/shares/${shareToken}`),
+  sharedNote: (code: string) =>
+    request<{ note: SharedNote }>(`/api/public/shares/${code}`),
   sync: (after: number, signal?: AbortSignal) =>
     request<{ changes: SyncChange[]; cursor: number; hasMore: boolean }>(`/api/sync?after=${after}&limit=200`, 'GET', undefined, signal),
   syncHead: (signal?: AbortSignal) =>

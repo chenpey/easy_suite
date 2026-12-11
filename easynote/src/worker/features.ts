@@ -1,11 +1,10 @@
 import { unfinishedTasks } from '../shared/tasks';
 import { idPattern, type SharedNote } from '../shared/types';
 import type { Identity } from './auth';
-import { ApiError, digest, json, readJson, token, type Env } from './core';
+import { ApiError, digest, json, readJson, shareCode, type Env } from './core';
 import { loadNote, toNote, type NoteRow } from './notes';
 import type { StoredFileRow } from './images';
 
-const shareTokenPattern = /^[a-f0-9]{64}$/;
 // At most TASKS_PAGE + 1 candidate bodies (one lookahead) are loaded per request;
 // parsed tasks and the JSON response need additional memory.
 const TASKS_PAGE = 50;
@@ -102,7 +101,7 @@ export async function featureRoutes(
   if (request.method === 'POST') {
     const data = await readJson(request, 1024);
     const expiresInHours = shareExpiryHours(data);
-    const value = token();
+    const value = shareCode();
     const now = Date.now();
     const expiresAt = expiresInHours === null ? null : now + expiresInHours * 3600_000;
     await env.DB.batch([
@@ -112,7 +111,7 @@ export async function featureRoutes(
     ]);
     return json({
       share: { createdAt: now, expiresAt },
-      url: `${new URL(request.url).origin}/shared/${value}`,
+      url: `${new URL(request.url).origin}/s/${value}`,
     }, 201);
   }
   if (request.method === 'PATCH') {
@@ -141,7 +140,7 @@ export async function publicShareRoutes(
   env: Env,
   path: string,
 ): Promise<Response | null> {
-  const noteMatch = /^\/api\/public\/shares\/([a-f0-9]{64})$/.exec(path);
+  const noteMatch = /^\/api\/public\/shares\/([0-9A-Za-z]{16})$/.exec(path);
   if (noteMatch && request.method === 'GET') {
     const rawToken = noteMatch[1];
     const row = await env.DB.prepare(`SELECT n.*,s.expires_at AS share_expires_at
@@ -166,10 +165,10 @@ export async function publicShareRoutes(
     return json({ note: shared });
   }
 
-  const fileMatch = /^\/api\/public\/shares\/([a-f0-9]{64})\/(images|files)\/([0-9a-f-]{36})$/.exec(path);
+  const fileMatch = /^\/api\/public\/shares\/([0-9A-Za-z]{16})\/(images|files)\/([0-9a-f-]{36})$/.exec(path);
   if (!fileMatch || request.method !== 'GET') return null;
   const [, rawToken, route, id] = fileMatch;
-  if (!shareTokenPattern.test(rawToken) || !idPattern.test(id)) throw new ApiError(404, 'Shared file not found.');
+  if (!idPattern.test(id)) throw new ApiError(404, 'Shared file not found.');
   const row = await env.DB.prepare(`SELECT i.* FROM note_shares s
     JOIN notes n ON n.id=s.note_id
     JOIN users u ON u.id=n.user_id
