@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gsync — Google Drive 单向安全备份工具</title>
+  <meta name="description" content="gsync 是跨平台的 Google Drive 单向安全备份命令行工具，支持 archive 快照与 sync 文件级增量上传。">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6faf8;
+      --panel: #ffffff;
+      --ink: #11231e;
+      --muted: #52665f;
+      --accent: #0b6b53;
+      --accent-ink: #ffffff;
+      --line: #d8e5e0;
+      --soft: #e7f3ee;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e1714;
+        --panel: #14231e;
+        --ink: #e9f5f0;
+        --muted: #a3baaf;
+        --accent: #64d6b0;
+        --accent-ink: #08241c;
+        --line: #274139;
+        --soft: #183129;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.7;
+    }
+    a { color: var(--accent); }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 28px 24px 64px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { font-weight: 800; font-size: 1.35rem; letter-spacing: -0.03em; }
+    nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.95rem; }
+    nav a { text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    .hero { padding: 84px 0 56px; }
+    .eyebrow {
+      display: inline-block;
+      margin: 0 0 18px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--soft);
+      color: var(--accent);
+      font-size: 0.9rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    h1 {
+      max-width: 800px;
+      margin: 0 0 20px;
+      font-size: clamp(2.2rem, 6vw, 4rem);
+      line-height: 1.13;
+      letter-spacing: -0.035em;
+    }
+    .lead { max-width: 680px; margin: 0 0 28px; font-size: 1.15rem; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .button {
+      display: inline-block;
+      padding: 10px 18px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+    .card {
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--panel);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 1.08rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.96rem; }
+    section { margin-top: 56px; }
+    h2.section-title { margin: 0 0 18px; font-size: 1.65rem; letter-spacing: -0.02em; }
+    pre {
+      overflow-x: auto;
+      margin: 0;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .note { color: var(--muted); font-size: 0.95rem; }
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 72px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    footer a { color: inherit; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">gsync</div>
+      <nav aria-label="页面导航">
+        <a href="https://chenpey.github.io/easy_suite/">首页</a>
+        <a href="https://chenpey.github.io/easy_suite/privacy.html">隐私政策</a>
+        <a href="https://github.com/chenpey/easy_suite/tree/main/easygsync">源代码</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <p class="eyebrow">Google Drive 单向安全备份</p>
+        <h1>把本地文件，安全地备份到你自己的 Google Drive。</h1>
+        <p class="lead">
+          gsync 是一个适用于 macOS、Linux 和 Windows 的命令行工具。
+          它只做本地到 Google Drive 的单向备份，支持 tar.zst 滚动快照和文件级增量同步。
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#install">安装 gsync</a>
+          <a class="button" href="https://github.com/chenpey/easy_suite/tree/main/easygsync">查看源代码</a>
+        </div>
+      </div>
+
+      <section aria-labelledby="features-title">
+        <h2 id="features-title" class="section-title">为什么选择 gsync</h2>
+        <div class="cards">
+          <article class="card">
+            <h2>最小权限</h2>
+            <p>只申请 Google Drive 的 <code>drive.file</code> 权限，仅访问由 gsync 创建或你让它打开的文件，并通过 127.0.0.1 回环地址与 PKCE 完成授权。</p>
+          </article>
+          <article class="card">
+            <h2>本地只读</h2>
+            <p>扫描和打包只读取你配置的本地目录；配置、状态、日志与凭据统一保存在操作系统标准的用户目录中。</p>
+          </article>
+          <article class="card">
+            <h2>本地优先的凭据</h2>
+            <p>OAuth 凭据优先保存到系统原生钥匙串；无头环境使用 Argon2id 与 AES-256-GCM 加密的文件。日志会自动脱敏。</p>
+          </article>
+          <article class="card">
+            <h2>备份保护</h2>
+            <p>提供 <code>--dry-run</code> 演习模式；清理的文件移入 Google Drive 回收站，并用数量与比例阈值防止误删。</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="install" aria-labelledby="install-title">
+        <h2 id="install-title" class="section-title">安装</h2>
+        <p class="note">macOS（Apple Silicon）与 Linux（amd64 / arm64）：</p>
+        <pre><code>curl -fsSL https://github.com/chenpey/easy_suite/releases/latest/download/install.sh | sh</code></pre>
+        <p class="note" style="margin-top:16px">Windows（amd64，PowerShell）：</p>
+        <pre><code>irm https://github.com/chenpey/easy_suite/releases/latest/download/install.ps1 | iex</code></pre>
+        <p class="note" style="margin-top:16px">
+          安装完成后执行 <code>gsync login</code>，在浏览器中授权后即可使用。
+          详见 <a href="https://github.com/chenpey/easy_suite/tree/main/easygsync">项目 README</a> 与
+          <a href="https://github.com/chenpey/easy_suite/releases">GitHub Releases</a>。
+        </p>
+      </section>
+
+      <section aria-labelledby="privacy-title">
+        <h2 id="privacy-title" class="section-title">隐私</h2>
+        <p>
+          gsync 在你自己的电脑上运行，开发者不运营接收你数据的服务器，也不收集遥测。
+          关于 gsync 如何访问、使用、存储和删除 Google 用户数据，请阅读
+          <a href="https://chenpey.github.io/easy_suite/privacy.html">gsync 隐私政策</a>。
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 gsync · 开源项目</span>
+      <span>
+        <a href="https://github.com/chenpey/easy_suite/tree/main/easygsync">GitHub</a> ·
+        <a href="https://chenpey.github.io/easy_suite/privacy.html">隐私政策</a> ·
+        <a href="mailto:chenpey@gmail.com">chenpey@gmail.com</a>
+      </span>
+    </footer>
+  </div>
+</body>
+</html>

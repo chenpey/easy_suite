@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>隐私政策 — gsync</title>
+  <meta name="description" content="gsync 隐私政策：说明 gsync 如何访问、使用、存储和保护 Google 用户数据。">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6faf8;
+      --panel: #ffffff;
+      --ink: #11231e;
+      --muted: #52665f;
+      --accent: #0b6b53;
+      --line: #d8e5e0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e1714;
+        --panel: #14231e;
+        --ink: #e9f5f0;
+        --muted: #a3baaf;
+        --accent: #64d6b0;
+        --line: #274139;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.75;
+    }
+    a { color: var(--accent); }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 28px 24px 64px; }
+    .back { display: inline-block; margin-bottom: 36px; text-decoration: none; font-weight: 600; }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 2.8rem); letter-spacing: -0.03em; }
+    .meta { margin: 0 0 30px; color: var(--muted); font-size: 0.95rem; }
+    h2 { margin: 34px 0 10px; font-size: 1.25rem; }
+    p, li { font-size: 1rem; }
+    ul { padding-left: 22px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+    .box {
+      margin: 22px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+    footer { margin-top: 54px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="https://chenpey.github.io/easy_suite/">← 返回 gsync 首页</a>
+
+    <main>
+      <h1>gsync 隐私政策</h1>
+      <p class="meta">生效日期：2026 年 12 月 15 日 · 最后更新：2026 年 12 月 15 日</p>
+
+      <p>
+        gsync 是一款开源、本地运行的命令行工具，用于把本地文件单向备份到用户自己的 Google Drive。
+        本政策说明 gsync 如何访问、使用、存储、保护及删除 Google 用户数据。本应用由个人开发者
+        chenpey 维护，源代码公开在
+        <a href="https://github.com/chenpey/easy_suite/tree/main/easygsync">GitHub</a>。
+      </p>
+
+      <h2>1. 访问的 Google 用户数据与权限</h2>
+      <p>
+        当你在浏览器中完成 <code>gsync login</code> 授权时，gsync 仅请求以下 Google OAuth 范围：
+      </p>
+      <div class="box">
+        <code>https://www.googleapis.com/auth/drive.file</code>
+      </div>
+      <p>
+        该范围允许 gsync 查看、创建、修改和删除由 gsync 创建或由用户通过 gsync 明确打开的 Google Drive 文件。
+        gsync 不会请求或访问 Gmail、通讯录、日历或你已有的、未通过 gsync 创建的其他 Google Drive 文件。
+      </p>
+
+      <h2>2. 数据的使用目的</h2>
+      <p>
+        gsync 使用上述授权执行你在本机配置的备份任务，包括读取你选择的本地目录、按你的配置生成归档或增量文件，
+        以及将其上传到你所授权的 Google Drive 目录。gsync 不会将 Google 用户数据用于广告、画像、信用评估、
+        训练模型、出售给他人或任何与提供备份功能无关的用途。
+      </p>
+
+      <h2>3. 本地存储与保护</h2>
+      <ul>
+        <li>配置、状态数据库、锁文件、日志与暂存文件保存在你电脑上的 gsync 配置/数据目录中。</li>
+        <li>OAuth 凭据优先保存在操作系统的原生钥匙串中；在无头环境中使用由 Argon2id 派生密钥、以 AES-256-GCM 加密的 <code>token.enc</code> 文件。</li>
+        <li>排障日志会先自动脱敏，再写入本地日志文件，并限制日志文件数量与大小。</li>
+        <li>gsync 不包含遥测、分析统计、广告或崩溃上报组件，也不会上传本地文件列表给开发者。</li>
+      </ul>
+
+      <h2>4. 数据共享与传输</h2>
+      <p>
+        开发者不运营接收用户数据的服务器。gsync 直接在您的设备与 Google API 之间通信。
+        当您运行备份时，gsync 会通过 Google Drive API 将您配置备份的内容传输到您自己的 Google Drive 账户。
+        Google 对这些 API 的使用受
+        <a href="https://policies.google.com/privacy">Google 隐私政策</a>约束。
+      </p>
+      <p>
+        除为提供上述功能而访问 Google API 外，gsync 不会出售、出租，也不会向第三方披露或转让您的 Google 用户数据。
+        gsync 对从 Google API 接收的信息的使用和传输将遵守
+        <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>，
+        包括 Limited Use 要求。
+      </p>
+
+      <h2>5. 数据保留与删除</h2>
+      <p>
+        本地配置、状态、日志与凭据由您控制。执行 <code>gsync logout</code> 会向 Google 的撤销接口吊销刷新令牌，
+        并删除本地保存的凭据；您也可以直接删除 gsync 的配置/数据目录。
+        上传到 Google Drive 的文件由您的 Google 账户管理：被 gsync 删除的文件会移入 Google Drive 回收站（默认保留 30 天），
+        您也可以随时在 Google Drive 中永久删除。gsync 本身不在其他位置保留您的云端文件副本。
+      </p>
+
+      <h2>6. 安全</h2>
+      <p>
+        gsync 采用 OAuth 2.0 授权码流程、PKCE S256、本地回环回调地址与最小权限范围，并支持系统钥匙串保护凭据。
+        没有任何传输或存储方法能保证绝对安全；请妥善保护您的设备、Google 账户与本地凭据。
+      </p>
+
+      <h2>7. 儿童隐私</h2>
+      <p>gsync 不面向 13 岁以下儿童，也不会有意收集儿童的个人信息。</p>
+
+      <h2>8. 本政策的变更</h2>
+      <p>
+        我们可能不时更新本政策。更新后的版本会发布在本页面，并更新页面顶部的“最后更新”日期。
+        重大变更会在本页面或项目仓库中说明。
+      </p>
+
+      <h2>9. 联系我们</h2>
+      <p>
+        如对本隐私政策或 gsync 的数据处理有任何问题，请发送电子邮件至
+        <a href="mailto:chenpey@gmail.com">chenpey@gmail.com</a>，
+        或通过 <a href="https://github.com/chenpey/easy_suite/issues">GitHub Issues</a> 联系我们。
+      </p>
+    </main>
+
+    <footer>
+      © 2026 gsync · <a href="https://chenpey.github.io/easy_suite/">首页</a> ·
+      <a href="https://github.com/chenpey/easy_suite/tree/main/easygsync">源代码</a>
+    </footer>
+  </div>
+</body>
+</html>
