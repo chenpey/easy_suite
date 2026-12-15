@@ -61,8 +61,10 @@ GSYNC_HOME="${GSYNC_HOME:-$HOME/.gsync}"
 #    如需使用自己的 Google Cloud Console 桌面应用凭据，则覆盖为对应 JSON
 cp ~/Downloads/client_secret_*.json "$GSYNC_HOME/credentials.json"
 
-# 2. 编辑配置文件中的 local_dir 与 remote_dir（手动安装可先执行 gsync init 生成）
-"${EDITOR:-vi}" "$GSYNC_HOME/config.toml"
+# 2. 配置备份任务：在终端执行交互式引导（已有占位配置时会先询问是否覆盖），
+#    或直接用参数生成；也可手动编辑 "$GSYNC_HOME/config.toml"
+gsync init
+# 例：gsync init --local-dir "$HOME/Documents/Work" --remote-dir /Backups/Work --strategy sync
 
 # 3. 浏览器完成一次 OAuth2 授权
 gsync login
@@ -78,7 +80,7 @@ gsync run
 
 | 命令 | 说明 |
 | --- | --- |
-| `gsync init` | 在配置目录生成可直接通过校验的 `config.toml` 模板 |
+| `gsync init [flags]` | 交互式引导或按参数生成 `config.toml`（无终端时写入最小模板）；支持 `--local-dir`、`--remote-dir`、`--name`、`--strategy`、`--interval-minutes`、`--window`、`--exclude`、`--delete-extra`、`--keep-versions`、`--force` |
 | `gsync login` | 启动本地回环 + PKCE `S256` 授权，打印授权 URL 并打开浏览器，保存凭证 |
 | `gsync logout` | 向 Google `/revoke` 吊销云端刷新令牌，并清理本地钥匙串与 `token.enc` |
 | `gsync run [--job <name>] [--dry-run]` | 立即执行一次备份任务（可按名称筛选单个 Job 或开启演习模式） |
@@ -103,18 +105,35 @@ gsync run
 
 ## 配置说明（`config.toml`）
 
-配置文件使用严格解析模式，`version` 固定为 `1`。
+推荐用 `gsync init` 生成配置：在终端不带参数运行时进入交互式引导，依次询问轮询间隔、可选时间窗和每个备份任务；也可以直接用参数生成，无需手写 TOML：
+
+```sh
+gsync init --local-dir ~/Documents/Work --remote-dir /Backups/Work --strategy sync
+gsync init --local-dir /data/kline --remote-dir /Backups/Kline --strategy archive \
+  --window 22:00-06:00 --keep-versions 14
+```
+
+`--window` 可重复（`HH:MM-HH:MM`，留空表示全天允许）；`--strategy` 为 `sync`（默认）或 `archive`。已存在 `config.toml` 时默认拒绝覆盖，交互模式会先询问确认，非交互场景需显式加 `--force`；无终端且不带参数（一键安装脚本）时写入一份最小模板。
+
+最小可用配置如下，其余字段全部有安全默认值，无需填写：
+
+```toml
+[schedule]
+interval_minutes = 30
+
+[[jobs]]
+name = "docs-backup"
+local_dir = "/Users/me/Documents/Work"
+remote_dir = "/Backups/Work"
+strategy = "sync"
+exclude = ["*.log"]
+```
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `schedule.interval_minutes` | int | `30` | 轮询间隔（`1`–`10080` 分钟） |
-| `schedule.allowed_windows` | 数组 | 空（全天允许） | 允许同步的时间段，支持跨夜区间（`start > end`），两端包含 |
+| `schedule.allowed_windows` | 数组 | 空（全天允许） | 允许同步的时间段，支持跨夜区间（`start > end`），两端包含；可由 `gsync init --window` 配置 |
 | `schedule.allowed_windows[].start` / `.end` | string | 必填 | 24 小时制 `HH:MM`（`00:00`–`23:59`） |
-| `security.dry_run` | bool | `false` | 全局演习模式开关，与 `--dry-run` 取逻辑或 |
-| `security.max_delete_count` | int | `20` | 单次最大删除文件数阈值（`0` 表示按比例控制） |
-| `security.max_delete_ratio` | float | `0.10` | 单次最大删除比例阈值（`[0, 1]`） |
-| `security.soft_delete` | bool | `true` | 移入云端回收站 |
-| `security.chunk_size_mb` | float | `8` | 分片大小（`(0, 256]` 且为 256KiB 整数倍） |
 | `jobs` | 数组 | 必填 | 至少配置 1 个 Job，`name` 全局唯一 |
 | `jobs[].name` | string | 必填 | 1–64 字符，允许 `[A-Za-z0-9._-]` |
 | `jobs[].enabled` | bool | `true` | 是否启用该任务 |
@@ -122,9 +141,19 @@ gsync run
 | `jobs[].remote_dir` | string | 必填 | 云端路径，以 `/` 开头（`/` 表示 My Drive 根目录） |
 | `jobs[].strategy` | string | 必填 | `archive`（打包快照）或 `sync`（文件级增量） |
 | `jobs[].exclude` | 数组 | 空 | Glob 忽略规则（支持 `*`、`?`、`[...]`、`**`），内置忽略 `.DS_Store`、`Thumbs.db`、`desktop.ini` |
-| `jobs[].archive_options.format` | string | `tar.zst` | 归档格式（多线程 Zstandard） |
 | `jobs[].archive_options.keep_versions` | int | `14` | 云端滚动保留版本数（`0` 表示全部保留） |
 | `jobs[].sync_options.delete_extra` | bool | `false` | `false` 仅增不删，`true` 开启受熔断保护的单向镜像 |
+
+以下可选高级字段一般无需设置（`gsync init` 不会生成，省略即使用默认值）：
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `security.dry_run` | bool | `false` | 全局演习模式开关，与 `--dry-run` 取逻辑或 |
+| `security.max_delete_count` | int | `20` | 单次最大删除文件数阈值（`0` 表示按比例控制） |
+| `security.max_delete_ratio` | float | `0.10` | 单次最大删除比例阈值（`[0, 1]`） |
+| `security.chunk_size_mb` | float | `8` | 分片大小（`(0, 256]` 且为 256KiB 整数倍） |
+
+> 云端删除始终移入回收站（30 天可恢复），不支持永久删除。旧版本生成的 `version`、`security.soft_delete`、`jobs[].archive_options.format` 字段已从配置契约中移除，但旧文件仍可读取（仅接受历史上的合法值 `1` / `true` / `tar.zst`），新模板与文档不再出现。
 
 ### 环境变量
 

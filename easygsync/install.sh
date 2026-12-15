@@ -125,7 +125,7 @@ log "installed $bin_path"
 # config never depends on the OS default location.
 if [ -f "$home_dir/config.toml" ]; then
 	log "kept the existing $home_dir/config.toml"
-elif ! GSYNC_CONFIG_DIR="$home_dir" GSYNC_DATA_DIR="$home_dir" "$bin_path" init >/dev/null 2>&1; then
+elif ! GSYNC_CONFIG_DIR="$home_dir" GSYNC_DATA_DIR="$home_dir" "$bin_path" init </dev/null >/dev/null 2>&1; then
 	log "warning: '$bin_path init' failed; run it manually to create $home_dir/config.toml"
 fi
 
@@ -181,7 +181,7 @@ EOF
 if [ ! -f "$home_dir/credentials.json" ]; then
 	log "note: if this build has no embedded OAuth client, put the Google Cloud"
 	log "      \"Desktop app\" JSON at $home_dir/credentials.json"
-	log "next: edit $home_dir/config.toml (local_dir / remote_dir)"
+	log "next: run 'gsync init' (interactive) or edit $home_dir/config.toml (local_dir / remote_dir)"
 fi
 
 if command -v gsync >/dev/null 2>&1; then

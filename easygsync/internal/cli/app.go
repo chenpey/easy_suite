@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/chenpey/easy_suite/easygsync/internal/auth"
 	"github.com/chenpey/easy_suite/easygsync/internal/config"
@@ -66,20 +67,23 @@ var version = "development"
 // its production default (see the accessors below) so `cmd/gsync` can stay tiny
 // and tests can replace exactly what they need.
 type App struct {
-	Dirs          paths.Dirs
-	Stdout        io.Writer
-	Stderr        io.Writer
-	Stdin         *os.File // terminal used for interactive master key prompts
-	Logger        *slog.Logger
-	Keyring       cred.Keyring
-	Passphrase    cred.PassphraseProvider
-	HTTPClient    *http.Client
-	Endpoints     auth.Endpoints
-	APIBaseURL    string
-	UploadBaseURL string
-	BrowserOpener auth.BrowserOpener
-	ServiceMgr    sysservice.ServiceManager
-	Clock         func() time.Time
+	Dirs   paths.Dirs
+	Stdout io.Writer
+	Stderr io.Writer
+	Stdin  *os.File // terminal used for interactive prompts (master key, init)
+	// StdinIsTerminal overrides the interactive-terminal check (tests); nil
+	// falls back to checking Stdin with golang.org/x/term.
+	StdinIsTerminal func() bool
+	Logger          *slog.Logger
+	Keyring         cred.Keyring
+	Passphrase      cred.PassphraseProvider
+	HTTPClient      *http.Client
+	Endpoints       auth.Endpoints
+	APIBaseURL      string
+	UploadBaseURL   string
+	BrowserOpener   auth.BrowserOpener
+	ServiceMgr      sysservice.ServiceManager
+	Clock           func() time.Time
 
 	logCloser io.Closer
 }
@@ -244,6 +248,15 @@ func (a *App) stdout() io.Writer {
 		return os.Stdout
 	}
 	return a.Stdout
+}
+
+// stdinIsTerminal reports whether an interactive command may prompt: a flag or
+// the injected terminal decides, never the output buffers used by tests.
+func (a *App) stdinIsTerminal() bool {
+	if a.StdinIsTerminal != nil {
+		return a.StdinIsTerminal()
+	}
+	return a.Stdin != nil && term.IsTerminal(int(a.Stdin.Fd()))
 }
 
 func (a *App) stderr() io.Writer {

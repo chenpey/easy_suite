@@ -296,23 +296,26 @@ func TestDefaultTemplateLoadableAllOS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DefaultTemplateForOS(%q) must load on %s, got error: %v", goos, goos, err)
 			}
-			if len(cfg.Jobs) != 2 {
-				t.Fatalf("template has %d jobs, want 2", len(cfg.Jobs))
+			if len(cfg.Jobs) != 1 {
+				t.Fatalf("template has %d jobs, want 1", len(cfg.Jobs))
 			}
-			strategies := []string{cfg.Jobs[0].Strategy, cfg.Jobs[1].Strategy}
-			if strategies[0] != "archive" || strategies[1] != "sync" {
-				t.Errorf("template job strategies = %v, want [archive sync]", strategies)
+			if cfg.Jobs[0].Strategy != "sync" {
+				t.Errorf("template job strategy = %q, want sync", cfg.Jobs[0].Strategy)
 			}
-			for _, job := range cfg.Jobs {
-				if !isAbsForOS(goos, job.LocalDir) {
-					t.Errorf("job %q local_dir %q is not absolute on %s", job.Name, job.LocalDir, goos)
+			job := cfg.Jobs[0]
+			if !isAbsForOS(goos, job.LocalDir) {
+				t.Errorf("job %q local_dir %q is not absolute on %s", job.Name, job.LocalDir, goos)
+			}
+			if goos == "windows" {
+				if !strings.Contains(job.LocalDir, `\`) {
+					t.Errorf("windows template local_dir %q must use drive paths with backslashes", job.LocalDir)
 				}
-				if goos == "windows" {
-					if !strings.Contains(job.LocalDir, `\`) {
-						t.Errorf("windows template local_dir %q must use drive paths with backslashes", job.LocalDir)
-					}
-				} else if !strings.HasPrefix(job.LocalDir, "/") {
-					t.Errorf("%s template local_dir %q must be a POSIX path", goos, job.LocalDir)
+			} else if !strings.HasPrefix(job.LocalDir, "/") {
+				t.Errorf("%s template local_dir %q must be a POSIX path", goos, job.LocalDir)
+			}
+			for _, removed := range []string{"version =", "soft_delete", "chunk_size_mb", "format =", "max_delete"} {
+				if strings.Contains(template, removed) {
+					t.Errorf("template must not expose %q:\n%s", removed, template)
 				}
 			}
 		})
@@ -335,7 +338,7 @@ func TestDefaultTemplateLoadableAllOS(t *testing.T) {
 	}
 }
 
-func TestVersionMustBeOne(t *testing.T) {
+func TestVersionOptionalAndValidated(t *testing.T) {
 	for _, version := range []string{"0", "2"} {
 		data := strings.Replace(buildConfig(defaultScheduleBody, defaultSecurityBody, syncJobBody), "version = 1", "version = "+version, 1)
 		if _, err := Parse([]byte(data)); err == nil {
@@ -343,9 +346,85 @@ func TestVersionMustBeOne(t *testing.T) {
 		}
 	}
 
+	if _, err := Parse([]byte(buildConfig(defaultScheduleBody, defaultSecurityBody, syncJobBody))); err != nil {
+		t.Errorf("legacy version = 1 must remain accepted: %v", err)
+	}
 	noVersion := strings.Replace(buildConfig(defaultScheduleBody, defaultSecurityBody, syncJobBody), "version = 1\n", "", 1)
-	if _, err := Parse([]byte(noVersion)); err == nil {
-		t.Error("missing version must be rejected")
+	if _, err := Parse([]byte(noVersion)); err != nil {
+		t.Errorf("missing version must be accepted now that it is omitted from templates: %v", err)
+	}
+}
+
+func TestRemovedTemplateFieldsStayLegacyCompatible(t *testing.T) {
+	// Older config.toml files keep loading: version = 1, soft_delete = true and
+	// archive_options.format = "tar.zst" are accepted and ignored.
+	data := `version = 1
+
+[schedule]
+interval_minutes = 30
+
+[security]
+soft_delete = true
+
+[[jobs]]
+name = "snapshots"
+local_dir = "/data/docs"
+remote_dir = "/Backups/Docs"
+strategy = "archive"
+
+[jobs.archive_options]
+format = "tar.zst"
+keep_versions = 3
+`
+	cfg := mustParse(t, data)
+	if len(cfg.Jobs) != 1 || cfg.Jobs[0].EffectiveKeepVersions() != 3 {
+		t.Fatalf("legacy config did not load as expected: %+v", cfg.Jobs)
+	}
+}
+
+func TestParseTimeWindow(t *testing.T) {
+	window, err := ParseTimeWindow("22:00-06:00")
+	if err != nil {
+		t.Fatalf("ParseTimeWindow error = %v", err)
+	}
+	if window != (TimeWindow{Start: "22:00", End: "06:00"}) {
+		t.Errorf("ParseTimeWindow = %+v", window)
+	}
+	for _, spec := range []string{"22:00", "22:00-", "8:00-18:00", "22:00-24:00"} {
+		if _, err := ParseTimeWindow(spec); err == nil {
+			t.Errorf("ParseTimeWindow(%q) must fail", spec)
+		}
+	}
+}
+
+func TestRenderTemplate(t *testing.T) {
+	keep := 5
+	text, err := RenderTemplate(TemplateOptions{
+		IntervalMinutes: 15,
+		AllowedWindows:  []TimeWindow{{Start: "22:00", End: "06:00"}},
+		Jobs: []JobConfig{
+			{Name: "docs", LocalDir: "/data/docs", RemoteDir: "/Backups/Docs", Strategy: "sync", SyncOptions: SyncOptions{DeleteExtra: true}},
+			{Name: "snapshots", LocalDir: "/data/snap", RemoteDir: "/Backups/Snap", Strategy: "archive", ArchiveOptions: ArchiveOptions{KeepVersions: &keep}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RenderTemplate error = %v", err)
+	}
+	cfg := mustParse(t, text)
+	if cfg.Schedule.IntervalMinutes != 15 || len(cfg.Schedule.AllowedWindows) != 1 {
+		t.Errorf("schedule = %+v", cfg.Schedule)
+	}
+	if len(cfg.Jobs) != 2 || !cfg.Jobs[0].SyncOptions.DeleteExtra || cfg.Jobs[1].EffectiveKeepVersions() != 5 {
+		t.Errorf("jobs rendered incorrectly: %+v", cfg.Jobs)
+	}
+	for _, removed := range []string{"soft_delete", "chunk_size_mb", "version =", "format ="} {
+		if strings.Contains(text, removed) {
+			t.Errorf("rendered config must not contain %q:\n%s", removed, text)
+		}
+	}
+
+	if _, err := RenderTemplate(TemplateOptions{IntervalMinutes: 30, Jobs: []JobConfig{{Name: "docs", LocalDir: "relative", RemoteDir: "/Backups/Docs", Strategy: "sync"}}}); err == nil {
+		t.Error("RenderTemplate must validate before returning text")
 	}
 }
 
@@ -459,8 +538,8 @@ func TestJobDefaultsAndDuplicates(t *testing.T) {
 	if job.EffectiveKeepVersions() != 14 {
 		t.Errorf("EffectiveKeepVersions() = %d, want 14", job.EffectiveKeepVersions())
 	}
-	if job.ArchiveOptions.Format != "tar.zst" {
-		t.Errorf("ArchiveOptions.Format = %q, want tar.zst", job.ArchiveOptions.Format)
+	if job.ArchiveOptions.Format != "" {
+		t.Errorf("ArchiveOptions.Format = %q, want it unset (removed from the config schema)", job.ArchiveOptions.Format)
 	}
 	if job.SyncOptions.DeleteExtra {
 		t.Error("sync_options.delete_extra must default to false")
@@ -530,7 +609,6 @@ func TestNonFiniteNumbersRejected(t *testing.T) {
 // test can exercise the cross-job and directory invariants directly.
 func testConfigWithJobs(jobs ...JobConfig) *Config {
 	return &Config{
-		Version:  1,
 		Schedule: ScheduleConfig{IntervalMinutes: 30},
 		Security: SecurityConfig{MaxDeleteCount: 20, MaxDeleteRatio: 0.10, ChunkSizeMB: 8},
 		Jobs:     jobs,

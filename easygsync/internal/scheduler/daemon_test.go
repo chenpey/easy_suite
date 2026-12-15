@@ -200,7 +200,6 @@ type testDaemon struct {
 func newTestDaemon(t *testing.T, windows []config.TimeWindow, now time.Time) *testDaemon {
 	t.Helper()
 	cfg := &config.Config{
-		Version: 1,
 		Schedule: config.ScheduleConfig{
 			IntervalMinutes: 30,
 			AllowedWindows:  windows,

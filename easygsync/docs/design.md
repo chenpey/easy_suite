@@ -180,7 +180,7 @@ easy_suite/
 - **`config.go`**：
   ```go
   type Config struct {
-      Version  int            `toml:"version"`
+      Version  *int           `toml:"version"` // 旧配置兼容字段：可省略，仅接受 1；新模板不再写入
       Schedule ScheduleConfig `toml:"schedule"`
       Security SecurityConfig `toml:"security"`
       Jobs     []JobConfig    `toml:"jobs"`
@@ -194,11 +194,11 @@ easy_suite/
       End   string `toml:"end"`   // "HH:MM" 24h
   }
   type SecurityConfig struct {
-      DryRun         bool    `toml:"dry_run"`
-      MaxDeleteCount int     `toml:"max_delete_count"`
-      MaxDeleteRatio float64 `toml:"max_delete_ratio"`
-      SoftDelete     *bool   `toml:"soft_delete"`   // 缺省 true；显式 false 校验拒绝
-      ChunkSizeMB    float64 `toml:"chunk_size_mb"` // 缺省 8；须为 0.25 MiB (256KiB) 正整数倍，上限 256
+      DryRun         bool    `toml:"dry_run"`         // 可选高级，缺省 false
+      MaxDeleteCount int     `toml:"max_delete_count"` // 可选高级，缺省 20
+      MaxDeleteRatio float64 `toml:"max_delete_ratio"` // 可选高级，缺省 0.10
+      SoftDelete     *bool   `toml:"soft_delete"`      // 旧配置兼容字段：仅接受 true（忽略），false 拒绝
+      ChunkSizeMB    float64 `toml:"chunk_size_mb"`    // 可选高级，缺省 8；须为 0.25 MiB (256KiB) 正整数倍，上限 256
   }
   type JobConfig struct {
       Name           string         `toml:"name"`
@@ -211,7 +211,7 @@ easy_suite/
       SyncOptions    SyncOptions    `toml:"sync_options"`
   }
   type ArchiveOptions struct {
-      Format       string `toml:"format"`        // 缺省 "tar.zst"（v1 仅支持 "tar.zst"）
+      Format       string `toml:"format"`        // 旧配置兼容字段：仅接受 "tar.zst"（忽略）；归档固定 tar.zst
       KeepVersions *int   `toml:"keep_versions"` // 缺省 14；0 表示无限保留；<0 拒绝
   }
   type SyncOptions struct {
@@ -222,6 +222,8 @@ easy_suite/
   func Parse(data []byte) (*Config, error)
   func (c *Config) Validate() error
   func (c *Config) ChunkSizeBytes() int64
+  func ValidateJobName(name string) error
+  func ParseTimeWindow(spec string) (TimeWindow, error) // 解析 "HH:MM-HH:MM"（gsync init --window / 交互引导）
   func (j JobConfig) IsEnabled() bool
   func (j JobConfig) EffectiveKeepVersions() int
   func (w TimeWindow) Contains(t time.Time) (bool, error)
@@ -229,8 +231,14 @@ easy_suite/
   ```
 - **`template.go`**：
   ```go
+  type TemplateOptions struct {
+      IntervalMinutes int
+      AllowedWindows  []TimeWindow
+      Jobs            []JobConfig
+  }
+  func RenderTemplate(opts TemplateOptions) (string, error) // 渲染最小 config.toml 并经 Parse 校验后才返回，保证 gsync init 不会写出不可加载的文件
   func DefaultTemplate() string                 // 等价于 DefaultTemplateForOS(runtime.GOOS)
-  func DefaultTemplateForOS(goos string) string // 按目标 GOOS 生成符合 spec §4 的带注释默认 config.toml 模板；windows 使用单引号免转义驱动器绝对路径（如 'D:\data\stock_kline'、'C:\Users\me\Documents\Work'），darwin/linux 使用 POSIX 绝对路径（如 "/data/stock_kline"），确保在目标 OS 上直接通过 config.Load
+  func DefaultTemplateForOS(goos string) string // 按目标 GOOS 生成最小默认模板：仅 interval_minutes 与 1 个 sync 示例任务，Windows 用单引号驱动器绝对路径（如 'C:\Users\me\Documents\Work'），不写入 version/soft_delete/chunk_size_mb/format 等旧字段，确保在目标 OS 上直接通过 config.Load
   ```
 
 #### `internal/lock`（跨平台进程文件锁）
@@ -676,9 +684,9 @@ easy_suite/
   ```
 
 #### `internal/cli`（Cobra CLI 装配）
-- **`app.go`**：`App` 依赖注入容器（`Dirs`, `Stdout`, `Stderr`, `Stdin`, `Logger`, `Keyring`, `Passphrase`, `HTTPClient`, `Endpoints`, `APIBaseURL`, `UploadBaseURL`, `BrowserOpener`, `ServiceMgr`, `Clock`、未导出 `logCloser`）、`NewRootCmd(app *App) *cobra.Command`、`Execute(...) int` 与错误到退出码映射；`NewDefaultApp()` 以 `MultiSink` 装配带 `pid` 的持久化日志并把 `RotatingFileWriter` 交给 `Close()`（幂等、nil 安全）；`Execute` 对非 `status` 命令失败记录 `cli: command failed`（`command`/`exit_code`/`error`），`status` 路径保持零副作用。
+- **`app.go`**：`App` 依赖注入容器（`Dirs`, `Stdout`, `Stderr`, `Stdin`, `StdinIsTerminal`（测试可覆盖的终端判定）, `Logger`, `Keyring`, `Passphrase`, `HTTPClient`, `Endpoints`, `APIBaseURL`, `UploadBaseURL`, `BrowserOpener`, `ServiceMgr`, `Clock`、未导出 `logCloser`）、`NewRootCmd(app *App) *cobra.Command`、`Execute(...) int` 与错误到退出码映射；`NewDefaultApp()` 以 `MultiSink` 装配带 `pid` 的持久化日志并把 `RotatingFileWriter` 交给 `Close()`（幂等、nil 安全）；`Execute` 对非 `status` 命令失败记录 `cli: command failed`（`command`/`exit_code`/`error`），`status` 路径保持零副作用。
 - **`cmd_auth.go`**：`login`、`logout`。
-- **`cmd_init.go`**：`init`（调用 `config.DefaultTemplate()` 生成当前 OS 可直接通过 `config.Load` 的模板）。
+- **`cmd_init.go`**：`init` 三种模式：`--local-dir` + `--remote-dir` 等参数非交互生成（`RenderTemplate` 校验后才落盘，错误退出码 `2`）；终端下无参数时进入交互式引导（轮询间隔、可选 `allowed_windows`、可添加多个任务及策略选项）；无终端且无参数时写入 `config.DefaultTemplate()`（供安装脚本使用）。支持 `--window`（可重复）、`--exclude`（可重复）、`--delete-extra`、`--keep-versions`、`--force`；已存在 `config.toml` 时默认拒绝覆盖（交互模式询问确认，`--force` 经临时文件原子替换）。
 - **`cmd_run.go`**：`run [--job <name>] [--dry-run]`（双信号 `stopCtx`/`forceCtx` 直接驱动 `Engine.Run`）、`daemon [--dry-run]`（**统一经 `app.ServiceMgr.RunInteractiveOrService` 启动**，兼容交互终端、Task Scheduler 与 Windows SCM 握手）。
 - **`cmd_status.go`**：`status`（纯只读无锁、绝不探测 `sync.lock`、绝不触发 TTY 交互）。
 - **`cmd_service.go`**：`service install`（校验配置后传入 `sysservice.ServiceConfig` 委派 `app.ServiceMgr.Install`）、`service uninstall`。
@@ -723,7 +731,7 @@ easy_suite/
 | --- | --- | --- |
 | `gsync login` | 无 | 加载 `ClientConfig`（`credentials.json` > `-ldflags`），监听 `127.0.0.1:0`，生成 PKCE `S256` 与 `state`，**先向 stdout 打印授权 URL**，再尝试拉起系统默认浏览器（失败不报错，提示手动打开或 `ssh -L` 端口转发）；收到回调验证 `state` 并换取 Token；按「OS Keyring → `token.enc`」存盘。 |
 | `gsync logout` | 无 | 读取本地 Token（若存在），向 `RevokeURL` 发起 `POST` 吊销 `refresh_token`（若无则吊销 `access_token`）；随后清除 OS Keyring 与 `token.enc`（远端吊销返回 `400 invalid_token` 视为已失效，仍清除本地凭证；若网络失败则先清除本地凭证并向 stderr 提示云端吊销未确认，返回退出码 `1`）。 |
-| `gsync init` | 无 | 在标准配置目录创建目录并调用 `config.DefaultTemplate()`（即 `DefaultTemplateForOS(runtime.GOOS)`）生成当前平台可直接通过 `config.Load` 的默认 `config.toml` 模板（Windows 使用单引号免转义绝对路径示例，如 `'D:\data\stock_kline'`）；若 `config.toml` 已存在则**拒绝覆盖**（防止误覆用户配置），输出已有路径并返回退出码 `1`。 |
+| `gsync init` | `--local-dir` / `--remote-dir` / `--name` / `--strategy` / `--interval-minutes` / `--window`（可重复）/ `--exclude`（可重复）/ `--delete-extra` / `--keep-versions` / `--force` | 生成当前平台可直接通过 `config.Load` 的 `config.toml`：`--local-dir` 与 `--remote-dir` 同时给出则非交互生成（`--window` 为 `HH:MM-HH:MM`，格式/取值非法的参数错误退出码 `2`，策略专属参数混用同样退出码 `2`）；终端下无参数进入交互式引导（schedule、`allowed_windows`、逐个 Job）；无终端且无参数写入 `config.DefaultTemplate()` 最小模板。`config.toml` 已存在时默认**拒绝覆盖**并返回退出码 `1`（交互模式先询问是否覆盖，`--force` 直接原子替换）。 |
 | `gsync run` | `--job <name>`（可选）<br>`--dry-run`（可选 bool） | 立即执行一次备份（**忽略 `schedule.allowed_windows` 限制**）。先非阻塞获取 `sync.lock`（冲突则记录日志并跳过，退出码 `6`）；验证配置与登录凭证；若指定 `--job` 且不存在则报退出码 `2`；`--dry-run` 与 `config.security.dry_run` 取逻辑 OR。 |
 | `gsync daemon` | `--dry-run`（可选 bool） | **统一经 `ServiceManager.RunInteractiveOrService` 启动**（兼容终端交互、Windows Task Scheduler、launchd、systemd 及 Windows SCM 握手）：启动时先校验配置与登录凭证（使用 `token.enc` 时无 TTY 须设 `GSYNC_MASTER_KEY`；若交互前台启动已解锁则在内存缓存本次口令供后续 Token 刷新回写复用，绝不阻塞等 TTY），随后立即做一次时间窗检查，此后每 `interval_minutes` 触发一次；在时间窗内尝试非阻塞加锁执行所有 `enabled=true` 任务，锁冲突记 `WARN` 并跳过；捕获 `SIGINT`/`SIGTERM` 或服务 `Stop` 回调后取消 `stopCtx`，等待当前分片完成并落盘断点后优雅退出（退出码 `0`）。 |
 | `gsync status` | 无 | **纯离线只读查询（绝不探测或抢占 `sync.lock`，绝不调用 `PassphraseProvider` 触发 TTY 交互，不创建 `<DataDir>`/`<DataDir>/logs`、不写持久日志）**：输出登录状态与凭证后端（未登录显示 `not logged in`；`token.enc` 存在且未设 `GSYNC_MASTER_KEY` 时直接显示 `locked`，均正常退出 `0`）、配置与数据目录路径、`log file:    <DataDir>/logs/gsync.log` 日志文件路径、每个配置 Job 的策略/启用状态/最近运行时间与结果/跟踪文件数/待续传会话数。 |
@@ -736,7 +744,7 @@ easy_suite/
 | --- | --- | --- |
 | `0` | 成功 | 命令正常完成；`status` 未登录正常输出；`daemon` 收到 `SIGINT`/`SIGTERM` 优雅停机；`dry-run` 演习无错完成 |
 | `1` | 通用运行时/IO/网络/服务错误 | 上传失败（重试耗尽）、磁盘满、DB 损坏、文件权限异常、`init` 目标已存在、`service` 权限不足等 |
-| `2` | 配置或参数校验失败 | `config.toml` 缺失/语法错/`version!=1`/`chunk_size_mb` 非 256KiB 倍数/`soft_delete=false`/未知 `--job` |
+| `2` | 配置或参数校验失败 | `config.toml` 缺失/语法错/旧字段非法值（`version!=1`、`soft_delete=false`、`format!="tar.zst"`）/`chunk_size_mb` 非 256KiB 倍数/`gsync init` 无效参数/未知 `--job` |
 | `3` | 熔断触发（Circuit Breaker） | `sync` + `delete_extra=true` 计划删除数超过 `max_delete_count` 或 `max_delete_ratio` |
 | `4` | 认证或凭证错误 | 未登录、Token 失效/被吊销（`invalid_grant`）、缺失 `client_id`、无头模式缺失 `GSYNC_MASTER_KEY`、`token.enc` 解密/篡改校验失败 |
 | `6` | 进程锁重入冲突 | `gsync run` 获取 `sync.lock` 失败（已有另一备份进程运行中） |
@@ -747,28 +755,28 @@ easy_suite/
 
 | 字段路径 | 类型 | 默认值（缺省行为） | 校验规则 |
 | --- | --- | --- | --- |
-| `version` | `int` | 必填（无默认） | 必须 `== 1`；否则拒绝加载（退出码 `2`） |
+| `version`（旧配置兼容） | `*int` | 可省略 | 仅接受 `1`；新模板与文档不再写入；其它值拒绝（退出码 `2`） |
 | `schedule.interval_minutes` | `int` | `30` | 须 `>= 1`（`<= 10080`，7 天）；仅 `daemon` 使用，但始终校验 |
 | `schedule.allowed_windows` | `[]TimeWindow` | `[]`（空数组表示 **24/7 全天候允许**） | 每项必填 `start` 与 `end` |
 | `schedule.allowed_windows[].start` | `string` | 必填 | 严格 `HH:MM`（`00:00`–`23:59`），长度 5 |
 | `schedule.allowed_windows[].end` | `string` | 必填 | 严格 `HH:MM`（`00:00`–`23:59`）；允许 `start > end` 表示跨夜区间（如 `22:00`–`06:00`），两边界均包含 |
-| `security.dry_run` | `bool` | `false` | 与 CLI `--dry-run` 取逻辑 OR |
-| `security.max_delete_count` | `int` | `20` | 须 `>= 0`；`0` 表示不按绝对数量限制；`> 0` 时计划删除数 `D > max_delete_count` 触发熔断 |
-| `security.max_delete_ratio` | `float64` | `0.10` | 须在 `[0.0, 1.0]`；`0` 表示不按比例限制；`> 0` 且远端总数 `R > 0` 时 `float64(D)/float64(R) > max_delete_ratio` 触发熔断 |
-| `security.soft_delete` | `*bool` | `true` | **显式设为 `false` 必须拒绝**（返回校验错误，v1 物理禁止永久删除） |
-| `security.chunk_size_mb` | `float64` | `8` | 须 `> 0` 且 `<= 256`；换算为字节 `chunkBytes = int64(math.Round(chunk_size_mb * 1024 * 1024))`，必须满足 `math.Abs(chunk_size_mb*4 - math.Round(chunk_size_mb*4)) < 1e-9` 且 `chunkBytes % (256*1024) == 0`（如 `8`、`1`、`0.5`、`0.25` 合法，`0.3`、`1.1`、`0`、`-1` 拒绝） |
+| `security.dry_run`（可选高级） | `bool` | `false` | 与 CLI `--dry-run` 取逻辑 OR；模板默认不写入 |
+| `security.max_delete_count`（可选高级） | `int` | `20` | 须 `>= 0`；`0` 表示不按绝对数量限制；`> 0` 时计划删除数 `D > max_delete_count` 触发熔断；模板默认不写入 |
+| `security.max_delete_ratio`（可选高级） | `float64` | `0.10` | 须在 `[0.0, 1.0]`；`0` 表示不按比例限制；`> 0` 且远端总数 `R > 0` 时 `float64(D)/float64(R) > max_delete_ratio` 触发熔断；模板默认不写入 |
+| `security.soft_delete`（旧配置兼容） | `*bool` | `true` | 仅接受 `true`（忽略，删除始终走回收站）；**显式设为 `false` 仍拒绝**（v1 物理禁止永久删除）；新模板与文档不再写入 |
+| `security.chunk_size_mb`（可选高级） | `float64` | `8` | 须 `> 0` 且 `<= 256`；换算为字节 `chunkBytes = int64(math.Round(chunk_size_mb * 1024 * 1024))`，必须满足 `math.Abs(chunk_size_mb*4 - math.Round(chunk_size_mb*4)) < 1e-9` 且 `chunkBytes % (256*1024) == 0`（如 `8`、`1`、`0.5`、`0.25` 合法，`0.3`、`1.1`、`0`、`-1` 拒绝）；模板默认不写入 |
 | `jobs` | `[]JobConfig` | 必填（`len >= 1`） | 至少配置 1 个 job；`jobs[].name` 全局唯一 |
 | `jobs[].name` | `string` | 必填 | 非空，仅允许 `[A-Za-z0-9._-]`（避免 archive 文件名与路径注入），长度 1–64 |
 | `jobs[].enabled` | `*bool` | `true` | `false` 时在全量 `run`/`daemon` 中跳过；显式 `--job <name>` 指定已禁用 job 时返回错误提示 |
-| `jobs[].local_dir` | `string` | 必填 | 非空且须为当前 OS 绝对路径（`filepath.IsAbs` 并经 `filepath.Clean` 归一化，自动剥离尾随分隔符并保留盘符大小写及 UNC `\\server\share` 前缀；`DefaultTemplateForOS` 按 GOOS 生成对应合法示例：Windows 为 `'D:\data\stock_kline'` 等盘符绝对路径，POSIX 为 `"/data/stock_kline"`），不允许包含 NUL 字节；实际存在性在执行该 Job 时检查（`init`/`status` 不强求挂载） |
+| `jobs[].local_dir` | `string` | 必填 | 非空且须为当前 OS 绝对路径（`filepath.IsAbs` 并经 `filepath.Clean` 归一化，自动剥离尾随分隔符并保留盘符大小写及 UNC `\\server\share` 前缀；`DefaultTemplateForOS` 按 GOOS 生成对应合法示例：Windows 为 `'C:\Users\me\Documents\Work'`，POSIX 为 `"/Users/me/Documents/Work"`），不允许包含 NUL 字节；实际存在性在执行该 Job 时检查（`init`/`status` 不强求挂载） |
 | `jobs[].remote_dir` | `string` | 必填 | 非空，须以 `/` 开头、不含 `\` 与 NUL 字节，**必须使用标准库 `path.Clean`（严禁使用 `filepath.Clean`，避免 Windows 将 `/` 转为 `\`）** 归一化（自动去除非根尾随 `/`），且清理前后均不得包含 `..` 段（如 `/Backups/Work`）；`/` 表示 My Drive 根目录（运行时由 `PathResolver.ResolveDir` 经 `GetFile(..., "root")` 解析并缓存为真实规范根 ID，后续目录操作与采纳校验一律使用真实 ID，不使用字面量 `"root"`） |
 | `jobs[].strategy` | `string` | 必填 | 仅允许 `"archive"` 或 `"sync"` |
 | `jobs[].exclude` | `[]string` | `[]` | 每项须通过 `scanner.NewFilter` 语法检查（有效 glob，支持 `*`、`?`、`[...]`、`**`），自动追加内置排除 `.DS_Store`、`Thumbs.db`、`desktop.ini` |
-| `jobs[].archive_options.format` | `string` | `"tar.zst"` | 当 `strategy=="archive"` 时仅允许 `"tar.zst"` |
+| `jobs[].archive_options.format`（旧配置兼容） | `string` | 可省略 | 当 `strategy=="archive"` 时仅接受 `"tar.zst"`（忽略），归档固定写 `tar.zst`；新模板与文档不再写入 |
 | `jobs[].archive_options.keep_versions` | `*int` | `14` | 须 `>= 0`；`0` 表示不清理历史快照；`> 0` 表示仅保留最新 N 个快照 |
 | `jobs[].sync_options.delete_extra` | `bool` | `false` | `false`=仅增不删（Copy）；`true`=单向镜像（受熔断与软删除保护） |
 
-> 注：未引入任何 `config.toml` 新增字段；可选环境变量 `GSYNC_CONFIG_DIR`、`GSYNC_DATA_DIR`、`GSYNC_LOG_LEVEL`、`GSYNC_MASTER_KEY` 仅作运行时/部署覆盖，详见 §4.4–§4.7。
+> 注：`config.toml` 新增字段为零，移除 `version`/`security.soft_delete`/`jobs[].archive_options.format` 三个死字段并把 `security.dry_run`/`max_delete_count`/`max_delete_ratio`/`chunk_size_mb` 降级为模板不写入的可选高级字段；旧配置文件因保留旧字段兼容解析而无需迁移。可选环境变量 `GSYNC_CONFIG_DIR`、`GSYNC_DATA_DIR`、`GSYNC_LOG_LEVEL`、`GSYNC_MASTER_KEY` 仅作运行时/部署覆盖，详见 §4.4–§4.7。
 
 ### 4.3 `state.db` DDL 与状态迁移契约
 打开与连接池契约（`modernc.org/sqlite`，驱动名 `"sqlite"`）：
@@ -1092,8 +1100,8 @@ CREATE TABLE IF NOT EXISTS job_meta (
 
 | 编号 | 验收项 | 执行命令 / 触发条件 | 预期输出 / 退出码 / 可观察副作用 |
 | --- | --- | --- | --- |
-| **AC-01** | `chunk_size_mb` 非 256KiB 倍数拒绝 | `go test ./internal/config -run TestChunkSizeValidation` + 集成执行 `gsync run`（配置 `chunk_size_mb = 0.3`、`1.1`、`0`、`-1`） | 校验返回错误；`gsync run` 退出码 `2`；`chunk_size_mb = 0.25`、`0.5`、`8` 通过 |
-| **AC-02** | `soft_delete = false` 拒绝 | `go test ./internal/config -run TestSoftDeleteFalseRejected` | 显式 `soft_delete = false` 被拒绝（退出码 `2`）；缺省省略时自动生效为 `true` |
+| **AC-01** | `chunk_size_mb`（可选高级）非 256KiB 倍数拒绝 | `go test ./internal/config -run TestChunkSizeValidation` + 集成执行 `gsync run`（配置 `chunk_size_mb = 0.3`、`1.1`、`0`、`-1`） | 校验返回错误；`gsync run` 退出码 `2`；`chunk_size_mb = 0.25`、`0.5`、`8` 通过；模板/`init` 输出不含该字段 |
+| **AC-02** | `soft_delete = false`（旧字段）拒绝 | `go test ./internal/config -run TestSoftDeleteFalseRejected` | 显式 `soft_delete = false` 仍被拒绝（退出码 `2`）；`soft_delete = true` 与省略等价（默认始终软删除）；模板/`init` 输出不含该字段 |
 | **AC-03** | 熔断 — `max_delete_count` | `go test ./internal/engine -run TestSyncCircuitBreakerCount`（`delete_extra=true`, `max_delete_count=2`, `max_delete_ratio=1.0`, 远端多余 3 个文件） | 返回 `ErrCircuitBreakerTripped`（CLI 退出码 `3`）；Fake Drive 收到 **0 次**上传/软删除写请求；`job_runs.status == "aborted_circuit_breaker"` |
 | **AC-04** | 熔断 — `max_delete_ratio` | `go test ./internal/engine -run TestSyncCircuitBreakerRatio`（`delete_extra=true`, `max_delete_count=100`, `max_delete_ratio=0.10`, 远端 10 个文件、计划删 2 个即 20%） | 返回 `ErrCircuitBreakerTripped`（CLI 退出码 `3`）；Fake Drive 收到 **0 次**写请求；`job_runs.status == "aborted_circuit_breaker"` |
 | **AC-05** | 跨夜时间窗判断 | `go test ./internal/config -run TestOvernightTimeWindow`（窗口 `22:00`–`06:00`） | `22:00`、`23:59`、`00:00`、`03:30`、`06:00` 返回 `true`；`06:01`、`12:00`、`21:59` 返回 `false`；空 `allowed_windows` 对任意时刻返回 `true` |
@@ -1110,10 +1118,10 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | **AC-16** | `sync` 增量比对与同名远端采纳 | `go test ./internal/engine -run TestSyncIncrementalAndAdopt` | 1) 未修改文件零上传；2) 仅 `mtime` 变更但 MD5 一致 → 更新 `sync_state.local_mtime` 且零上传；3) 删除 `state.db` 后重跑 → 发现远端同名同 MD5 文件直接采纳，不同则 `PATCH` 更新原 `file_id`，不产生重复文件 |
 | **AC-17** | 重试退避、`Retry-After`、`401` 刷新与 `404/410` 重建 | `go test ./internal/drive -run TestRetryBackoffAndSessionRebuild` | 1) `429`/`503`/`408`/限流 `403` 按指数退避重试最多 5 次并尊重 `Retry-After`；非限流 `403`（`storageQuotaExceeded`）立即失败不重试；2) `401` 仅触发 1 次强制刷新后重试成功；3) 续传遇 `410 Gone` 且远端无匹配已完成文件时，自动删旧会话从 `offset=0` 重建上传成功 |
 | **AC-18** | OAuth2 PKCE `login`、`logout`、无浏览器降级与日志脱敏 | `go test ./internal/auth ./internal/logging ./internal/cli -run 'TestLoginPKCE\|TestLogoutRevoke\|TestLogRedaction'` | 1) `login` 校验 `code_challenge_method=S256`、`scope=drive.file`、错误 `state` 回 HTTP `400`；`BrowserOpener` 返回错误时 stdout 已打印 URL 且回环回调仍成功完成登录；2) `logout` 调用 `/revoke` 并清除 Keyring 与 `token.enc`；3) 全程经 `RedactingHandler` + `SanitizeURL` 脱敏后的日志输出不含 `access_token`/`refresh_token`/`client_secret`/`GSYNC_MASTER_KEY` 原文 |
-| **AC-19** | `init`、`status`（纯只读无锁零交互）、`service install/uninstall` | `go test ./internal/cli -run 'TestInit\|TestStatus\|TestServiceCommands'` | 1) `init` 首次写入可被当前 OS `config.Load` 通过的模板，二次执行拒绝覆盖退出码 `1`；2) `status` 纯只读不抢 `sync.lock`（即使 `sync.lock` 已被占用也不受阻塞或干扰并发 `run`）、不触发 TTY 密码提示，未登录输出 `not logged in`、未解锁 `token.enc` 输出 `locked`，均退出码 `0`；有历史记录时正确展示各 Job 统计；3) `service install/uninstall` 校验配置并准确委派给注入的 `ServiceManager`（含传入 `ServiceConfig`） |
+| **AC-19** | `init`、`status`（纯只读无锁零交互）、`service install/uninstall` | `go test ./internal/cli -run 'TestInit\|TestStatus\|TestServiceCommands'` | 1) `init` 首次写入可被当前 OS `config.Load` 通过的最小模板，二次执行拒绝覆盖退出码 `1`；`init --local-dir ... --remote-dir ...` 等参数生成含 schedule/`allowed_windows`/策略选项的配置，非法参数退出码 `2`，`--force` 原子覆盖；终端下交互引导按输入生成多 Job 配置；2) `status` 纯只读不抢 `sync.lock`（即使 `sync.lock` 已被占用也不受阻塞或干扰并发 `run`）、不触发 TTY 密码提示，未登录输出 `not logged in`、未解锁 `token.enc` 输出 `locked`，均退出码 `0`；有历史记录时正确展示各 Job 统计；3) `service install/uninstall` 校验配置并准确委派给注入的 `ServiceManager`（含传入 `ServiceConfig`） |
 | **AC-20** | 仓库门禁、接口对齐、零耦合依赖与三端零 CGO 构建 | `gofmt -l .`、`go vet ./...`、`go build ./...`、`go test ./...`、`make build-all` | `gofmt -l .` 输出为空；`vet`/`build`/`test` 全部退出码 `0`（同时静态验证 `engine` 对注入的 `DriveAPI` 直接构造 `drive.NewPathResolver`，且 `internal/drive` 零导入 `internal/state`）；`dist/` 产齐 4 个目标二进制（darwin arm64、linux amd64/arm64、windows amd64.exe） |
 | **AC-21** | `RemoteFile.Size` JSON 字符串契约与 Fake Server 对齐 | `go test ./internal/drive -run TestRemoteFileJSONStringSize` | Fake Drive v3 所有文件响应均以 JSON 字符串返回 `size`（如 `"size": "8388608"`、0B 文件 `"size": "0"`、目录省略 `size`），`ListChildren`/`GetFile`/`UploadResumable`（`200 OK`）均正确反序列化；非法非字符串或损坏数字报错 |
-| **AC-22** | 三端 `init` 默认模板与 `remote_dir` `path.Clean` 归一化 | `go test ./internal/config -run 'TestDefaultTemplateLoadableAllOS\|TestRemoteDirPathClean'` | 1) `DefaultTemplateForOS("darwin")`/`"linux"`/`"windows"` 均通过严格 TOML 解析与对应 OS 绝对路径校验（Windows 模板使用 `'D:\data\stock_kline'` 等驱动器绝对路径，在 Windows 上被 `filepath.IsAbs` 判真），宿主 OS `DefaultTemplate()` 落盘后直接通过 `config.Load`；2) `remote_dir` 使用 `path.Clean` 归一化，拒绝 `..` 与 `\` 且不出现反斜杠污染 |
+| **AC-22** | 三端 `init` 默认模板与 `remote_dir` `path.Clean` 归一化 | `go test ./internal/config -run 'TestDefaultTemplateLoadableAllOS\|TestRemoteDirPathClean'` | 1) `DefaultTemplateForOS("darwin")`/`"linux"`/`"windows"` 均通过严格 TOML 解析与对应 OS 绝对路径校验（Windows 模板使用单引号驱动器绝对路径，在 Windows 上被 `filepath.IsAbs` 判真），模板仅含 1 个 sync 示例 Job 且不含 `version`/`soft_delete`/`chunk_size_mb`/`format`，宿主 OS `DefaultTemplate()` 落盘后直接通过 `config.Load`；2) `remote_dir` 使用 `path.Clean` 归一化，拒绝 `..` 与 `\` 且不出现反斜杠污染 |
 | **AC-23** | `200 OK` 后崩溃且会话失效（`404/410`）归属校验幂等采纳与 `PATCH` 固定体 | `go test ./internal/drive ./internal/engine -run 'TestCrashAfter200SessionGoneConverges\|TestAdoptRejectsRenamedOrMovedFileID'` | 覆盖 5 条子路径：1) `archive` 末片 `200 OK` 后未清 `upload_sessions`/暂存包即崩溃，重启查 `session_uri` 返回 `410` → 经 `FindChildByName` + §5.2 `matchesExpectedRemote` 直接采纳、清 `upload_sessions` 与暂存包、云端零重复快照并正常执行 `keep_versions`；2) `sync` 新文件（`ExistingFileID==""`）同场景经 `FindChildByName` 采纳并提交 `sync_state`、零重传；3) `sync` 更新既有文件（`ExistingFileID!=""`）同场景经 `GetFile` + `matchesExpectedRemote` 采纳并提交 `sync_state`、零重传；4) 云端缺失或 MD5 不符时正常删会话从 `offset=0` 重建；5) `TestAdoptRejectsRenamedOrMovedFileID`：当 `GetFile` 返回云端已改名、已移出目标目录或目录类型时不满足 `matchesExpectedRemote` 归属条件 → **拒绝采纳、清零 `ExistingFileID` 并以 `POST` 在目标目录重建**，且断言所有 `PATCH` 建会话请求 Body 固定发送 `{"name":"<name>"}`（绝不发送 `{}`） |
 | **AC-24** | 双 Context 语义收敛：全链路重试/翻页响应 `stopCtx` 与末片 `200 OK` 事务提交 | `go test ./internal/drive ./internal/engine -run 'TestStopCtxDuringChunkRetryExitsCleanly\|TestStopCtxDuringSessionInitAndListChildren503\|TestStopCtxFinalChunk200CommitsState'` | 1) 分片 `PUT` 遇 `503` 进入 `RetryPolicy.Sleep` 时取消 `stopCtx`（`forceCtx` 未取消），休眠**立即唤醒**不空睡至 30s 超时，保留 `upload_sessions` 并返回 `ErrInterruptedAtChunk`；2) **`UploadResumable` 建会话 `POST`/`PATCH` 与 `ListChildren` 遇 `503` 进入 `RetryPolicy.Sleep`（及 `ListChildren`/`PathResolver` 多页/多级目录循环边界）时取消 `stopCtx`**，均在完成当前在途 HTTP 后**立即唤醒**返回 `ErrInterruptedAtChunk` / `ErrOperationInterrupted`（不写残缺 `upload_sessions`，绝不拖满 30s `forceCtx`，确保后续 `RecordJobRun(forceCtx, status="interrupted")` 成功落盘）；3) 末片在途期间取消 `stopCtx`（`forceCtx` 未取消），随后服务端返回 `200 OK`，在途 `PUT`、`CommitUploadSuccess`（`forceCtx`）与 `RecordJobRun`（`forceCtx`）均完整成功提交 |
 | **AC-25** | SQLite 跨平台 URI DSN（含 Windows 盘符）、`_pragma=` 生效与并发无 `SQLITE_BUSY` | `go test ./internal/state -run 'TestBuildSQLiteDSNWindowsDrivePath\|TestConcurrentOpenBusyTimeout'` | 1) `TestBuildSQLiteDSNWindowsDrivePath` 离线断言 `BuildSQLiteDSN`：`C:/Users/me/AppData/Local/gsync/state.db` 与小写 `c:/...` 生成 `file:///C:/Users/me/AppData/Local/gsync/state.db?_pragma=...`（标准三斜杠空 authority，绝不生成非法 `file://C:/...`），含空格/`?`/`#`/`%` 正确转义，UNC `//server/share/gsync/state.db` 不重复补前导 `/`（生成 `file:////server/share/gsync/state.db?_pragma=...`），POSIX `/var/lib/gsync/state.db` 生成 `file:///var/lib/gsync/state.db?_pragma=...`；2) `Open()` 后实查 `PRAGMA busy_timeout == 5000`、`PRAGMA journal_mode == "wal"`、`PRAGMA synchronous == 2`、`PRAGMA foreign_keys == 1` 且 `MaxOpenConns == 1`；3) 两个独立 `*Store` 实例并发交替写入与查询（模拟 `daemon` + `status`），全部成功且零 `SQLITE_BUSY` |
@@ -1159,10 +1167,11 @@ CREATE TABLE IF NOT EXISTS job_meta (
 
 ## 8. 兼容、迁移与回滚
 
-### 8.1 配置文件（`version = 1`）演进策略
-- **v1 强约束**：`config.toml` 解析启用 `DisallowUnknownFields()` 且强制 `version == 1`。遇到未知字段或 `version > 1` 立即报退出码 `2` 并给出清晰升级提示，杜绝拼写错误静默降级或旧版本误读新配置。
-- **向后兼容扩展（v1.x）**：未来小版本仅允许新增带安全默认值的可选字段（不得改变现有字段默认语义，尤其是 `soft_delete = true` 与 `delete_extra = false`）。
-- **破坏性变更（v2）**：仅当改变表结构或安全默认语义时递增 `version = 2`，届时提供显式迁移提示而非隐式改写用户 `config.toml`。
+### 8.1 配置文件演进策略
+- **v1 强约束**：`config.toml` 解析启用 `DisallowUnknownFields()`，遇到未知字段立即报退出码 `2` 并给出清晰提示，杜绝拼写错误静默降级。
+- **已移除字段的兼容层**：`version`（可省略或 `1`）、`security.soft_delete`（仅 `true`）、`jobs[].archive_options.format`（仅 `tar.zst`）不再出现在模板与文档中，但仍可解码并保留原校验（非法值退出码 `2`），旧 version 1 配置文件无需修改即可加载。待 `version = 2` 破坏性变更时再彻底移除该兼容层。
+- **向后兼容扩展（v1.x）**：未来小版本仅允许新增带安全默认值的可选字段（不得改变现有字段默认语义，尤其是始终软删除与 `delete_extra = false`）。
+- **破坏性变更（v2）**：仅当改变表结构或安全默认语义时引入 `version = 2`，届时提供显式迁移提示而非隐式改写用户 `config.toml`。
 
 ### 8.2 `state.db` Schema 版本化与迁移策略
 - 采用 SQLite 内置整数头 **`PRAGMA user_version`** 管理 Schema 版本（v1 = `1`）：
@@ -1204,7 +1213,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | --- | --- | --- |
 | `internal/paths` | macOS / Linux（含 XDG 回退）/ Windows 三端 ConfigDir 与 DataDir 解析；`GSYNC_CONFIG_DIR`/`GSYNC_DATA_DIR` 覆盖 | 注入 `paths.Env{GOOS, Getenv, UserHomeDir}` 纯内存表驱动测试 |
 | `internal/logging` | `RedactingHandler` 敏感键脱敏、`SanitizeURL` 查询参数擦除、日志级别解析 | 写入 `bytes.Buffer`，断言输出零敏感明文泄露 |
-| `internal/config` | 三端 `DefaultTemplateForOS("darwin"/"linux"/"windows")` 模板校验与宿主 OS `config.Load`、`remote_dir` `path.Clean` 归一化与 `..`/`\` 拒绝、`version!=1` 拒、未知字段拒、`chunk_size_mb` 256KiB 倍数校验（`0.25/0.5/8` 过，`0.3/1.1/0/-1` 拒）、`soft_delete=false` 拒、普通与跨夜 `TimeWindow.Contains`、空窗口 24/7、`keep_versions<0` 拒 | 纯内存字节解析 `config.Parse` 与 `t.TempDir()` |
+| `internal/config` | 三端 `DefaultTemplateForOS("darwin"/"linux"/"windows")` 最小模板校验与宿主 OS `config.Load`、`RenderTemplate` 渲染与合法性校验、旧字段（`version=1`/`soft_delete=true`/`format="tar.zst"`）兼容与非法的 `version=0/2`/`soft_delete=false`/`format="zip"` 拒绝、`remote_dir` `path.Clean` 归一化与 `..`/`\` 拒绝、未知字段拒、`chunk_size_mb` 256KiB 倍数校验（`0.25/0.5/8` 过，`0.3/1.1/0/-1` 拒）、`ParseTimeWindow`、普通与跨夜 `TimeWindow.Contains`、空窗口 24/7、`keep_versions<0` 拒 | 纯内存字节解析 `config.Parse` 与 `t.TempDir()` |
 | `internal/lock` | 首次 `TryLock` 成功、同路径第二实例 `TryLock` 返回 `false`、`Unlock` 后重新加锁成功 | `t.TempDir()` 真实文件锁（单进程双 `FileLock` 实例） |
 | `internal/state` | `BuildSQLiteDSN` 跨平台 URI 构造（`TestBuildSQLiteDSNWindowsDrivePath`：Windows 大小写盘符 `file:///C:/...?_pragma=...`、特殊字符转义、UNC `//server/...` 不重复补 `/`、POSIX `/...`）；`modernc.org/sqlite` DSN `_pragma=` 生效校验（`busy_timeout=5000`/`journal_mode=wal`/`synchronous=2`/`foreign_keys=1`）与 `SetMaxOpenConns(1)`、双 `*Store` 实例并发读写无 `SQLITE_BUSY`（`TestConcurrentOpenBusyTimeout`）、`PRAGMA user_version` 建表迁移与高版本拒开、`CommitUploadSuccess` 事务原子性（`sync_state` 写 + `upload_sessions` 删）、`ResetJobForRemoteDir`、`JobRun` 统计查询、损坏库 `Open` 报错；`OpenReadOnly` 在 daemon 持有连接的 WAL 视图下读到未 checkpoint 的表与行（`TestOpenReadOnlySeesUncheckpointedWALRows`）、只读打开不改写 `state.db`、目录不可写时回退 `immutable=1` | `t.TempDir()` 独立 SQLite 文件（Zero-CGO `modernc.org/sqlite`）+ 纯内存表驱动 DSN 测试 |
 | `internal/cred` | Keyring 优先读写；Keyring 不可用自动降级 `token.enc`；Argon2id + AES-256-GCM 往返；错误密码 `ErrDecryptFailed`；篡改头/盐/nonce/密文/tag 任一字节触发 `ErrDecryptFailed`；Unix `0600` 原子写与 `0644` 拒绝 `ErrInsecurePerms`；无 TTY 且无 `GSYNC_MASTER_KEY` 返 `ErrMasterKeyRequired`；`Status()` 零 TTY 交互（未设 `GSYNC_MASTER_KEY` 返回 `Locked: true`）；`Load()` 解锁后 `Save()` 复用内存口令防 `daemon` 刷新阻塞；`Delete` 双清理并清零内存口令 | 注入 Fake `Keyring`（可切换正常/不可用）+ Fake `PassphraseProvider` + `t.TempDir()`（加密测试通过包内未导出 Argon2 默认参数变量加速，另含 1 条生产默认参数回归用例） |

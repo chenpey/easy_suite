@@ -2,9 +2,14 @@
 //
 // Parsing is strict (unknown fields are rejected) so a typo can never silently
 // disable a safety setting, and Validate enforces the v1 invariants that the
-// rest of gsync relies on: version 1, no permanent cloud deletion
-// (soft_delete = false is refused), 256KiB-aligned chunk sizes, POSIX-normalised
-// remote paths and absolute local paths.
+// rest of gsync relies on: no permanent cloud deletion (soft_delete = false is
+// refused), 256KiB-aligned chunk sizes, POSIX-normalised remote paths and
+// absolute local paths.
+//
+// A few v1.0 fields that users never needed to set (version, soft_delete and
+// archive_options.format) are no longer part of the template or README. They
+// stay decodable so config.toml files written by older releases keep working;
+// see the Deprecated fields below.
 package config
 
 import (
@@ -48,7 +53,9 @@ const (
 
 // Config is the root of config.toml.
 type Config struct {
-	Version  int            `toml:"version"`
+	// Version is the legacy schema marker. Older config.toml files still carry
+	// `version = 1`; newly generated files omit it. Any other value is refused.
+	Version  *int           `toml:"version"`
 	Schedule ScheduleConfig `toml:"schedule"`
 	Security SecurityConfig `toml:"security"`
 	Jobs     []JobConfig    `toml:"jobs"`
@@ -68,12 +75,19 @@ type TimeWindow struct {
 }
 
 // SecurityConfig carries the guardrails shared by all jobs.
+//
+// DryRun, MaxDeleteCount, MaxDeleteRatio and ChunkSizeMB are optional advanced
+// fields: the built-in defaults are safe and `gsync init` never writes them.
 type SecurityConfig struct {
-	DryRun         bool    `toml:"dry_run"`
+	DryRun bool `toml:"dry_run"`
+	// MaxDeleteCount defaults to 20; MaxDeleteRatio defaults to 0.10.
 	MaxDeleteCount int     `toml:"max_delete_count"`
 	MaxDeleteRatio float64 `toml:"max_delete_ratio"`
-	SoftDelete     *bool   `toml:"soft_delete"`
-	ChunkSizeMB    float64 `toml:"chunk_size_mb"`
+	// SoftDelete is a legacy field: only `true` is accepted and it has no
+	// effect (cloud deletions always move files to the trash). `false` is
+	// refused.
+	SoftDelete  *bool   `toml:"soft_delete"`
+	ChunkSizeMB float64 `toml:"chunk_size_mb"`
 }
 
 // JobConfig is one backup job.
@@ -90,6 +104,8 @@ type JobConfig struct {
 
 // ArchiveOptions configures the archive strategy.
 type ArchiveOptions struct {
+	// Format is a legacy field: only `tar.zst` is supported and it is always
+	// what archive writes.
 	Format       string `toml:"format"`
 	KeepVersions *int   `toml:"keep_versions"`
 }
@@ -166,12 +182,6 @@ func (c *Config) applyDefaults(probe defaultsProbe) {
 	if probe.Security == nil || probe.Security.ChunkSizeMB == nil {
 		c.Security.ChunkSizeMB = defaultChunkSizeMB
 	}
-	for i := range c.Jobs {
-		job := &c.Jobs[i]
-		if job.ArchiveOptions.Format == "" {
-			job.ArchiveOptions.Format = defaultArchiveFormat
-		}
-	}
 }
 
 // Validate enforces every config.toml invariant and normalises the paths it
@@ -199,8 +209,8 @@ func (c *Config) ValidateWithDirs(dataDir, configDir string) error {
 // validate is Validate against an explicit OS: local_dir must be absolute under
 // that OS's path rules, so a template written for another platform is refused.
 func (c *Config) validate(goos string) error {
-	if c.Version != SupportedVersion {
-		return fmt.Errorf("version must be %d (got %d); v1 refuses unknown schema versions", SupportedVersion, c.Version)
+	if c.Version != nil && *c.Version != SupportedVersion {
+		return fmt.Errorf("version must be %d (got %d); v1 refuses unknown schema versions", SupportedVersion, *c.Version)
 	}
 
 	if err := c.Schedule.validate(); err != nil {
@@ -307,7 +317,7 @@ func (s *SecurityConfig) validate() error {
 }
 
 func (j *JobConfig) validate(goos string) error {
-	if err := validateJobName(j.Name); err != nil {
+	if err := ValidateJobName(j.Name); err != nil {
 		return err
 	}
 	if err := validateLocalDir(&j.LocalDir, goos); err != nil {
@@ -324,8 +334,8 @@ func (j *JobConfig) validate(goos string) error {
 	if _, err := scanner.NewFilter(j.Exclude); err != nil {
 		return fmt.Errorf("exclude: %w", err)
 	}
-	if j.Strategy == strategyArchive && j.ArchiveOptions.Format != defaultArchiveFormat {
-		return fmt.Errorf("archive_options.format %q is not supported; v1 only writes %q", j.ArchiveOptions.Format, defaultArchiveFormat)
+	if j.Strategy == strategyArchive && j.ArchiveOptions.Format != "" && j.ArchiveOptions.Format != defaultArchiveFormat {
+		return fmt.Errorf("archive_options.format %q is not supported; gsync only writes %q", j.ArchiveOptions.Format, defaultArchiveFormat)
 	}
 	if j.ArchiveOptions.KeepVersions != nil && *j.ArchiveOptions.KeepVersions < 0 {
 		return fmt.Errorf("archive_options.keep_versions must be >= 0 (got %d)", *j.ArchiveOptions.KeepVersions)
@@ -333,7 +343,8 @@ func (j *JobConfig) validate(goos string) error {
 	return nil
 }
 
-func validateJobName(name string) error {
+// ValidateJobName enforces the job naming rule: 1-64 bytes of [A-Za-z0-9._-].
+func ValidateJobName(name string) error {
 	if name == "" {
 		return fmt.Errorf("name must not be empty")
 	}
@@ -568,6 +579,23 @@ func InAllowedWindows(t time.Time, windows []TimeWindow) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// ParseTimeWindow parses the "HH:MM-HH:MM" spelling used by `gsync init
+// --window` into a TimeWindow (start > end expresses an overnight window).
+func ParseTimeWindow(spec string) (TimeWindow, error) {
+	start, end, ok := strings.Cut(spec, "-")
+	if !ok {
+		return TimeWindow{}, fmt.Errorf("window %q must be HH:MM-HH:MM", spec)
+	}
+	window := TimeWindow{Start: strings.TrimSpace(start), End: strings.TrimSpace(end)}
+	if _, err := parseHHMM(window.Start); err != nil {
+		return TimeWindow{}, fmt.Errorf("window %q start: %w", spec, err)
+	}
+	if _, err := parseHHMM(window.End); err != nil {
+		return TimeWindow{}, fmt.Errorf("window %q end: %w", spec, err)
+	}
+	return window, nil
 }
 
 func parseHHMM(value string) (int, error) {

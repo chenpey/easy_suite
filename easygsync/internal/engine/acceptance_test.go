@@ -619,7 +619,6 @@ func newAcceptHarness(t *testing.T, jobs ...config.JobConfig) *acceptHarness {
 		Retry:         acceptRetryPolicy(),
 	})
 	cfg := &config.Config{
-		Version:  1,
 		Schedule: config.ScheduleConfig{IntervalMinutes: 30},
 		Security: config.SecurityConfig{MaxDeleteCount: 20, MaxDeleteRatio: 0.10, ChunkSizeMB: 8},
 		Jobs:     jobs,

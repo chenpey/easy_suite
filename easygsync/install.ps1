@@ -124,7 +124,7 @@
         $env:GSYNC_CONFIG_DIR = $homeDir
         $env:GSYNC_DATA_DIR = $homeDir
         try {
-            & $binPath init *> $null
+            '' | & $binPath init *> $null
             if ($LASTEXITCODE -ne 0) {
                 Write-Log "warning: '$binPath init' failed; run it manually to create $configFile"
             }
@@ -212,7 +212,7 @@
     if (-not (Test-Path -LiteralPath $credFile)) {
         Write-Log "note: if this build has no embedded OAuth client, put the Google Cloud"
         Write-Log "      Desktop app JSON at $credFile"
-        Write-Log "next: edit $configFile (local_dir / remote_dir)"
+        Write-Log "next: run 'gsync init' (interactive) or edit $configFile (local_dir / remote_dir)"
     }
 
     $existing = Get-Command gsync -ErrorAction SilentlyContinue

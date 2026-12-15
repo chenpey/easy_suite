@@ -67,27 +67,16 @@
 
 ## 4. 配置文件规范（`config.toml`）
 
+推荐通过 `gsync init` 生成配置：终端下不带参数进入交互式引导（轮询间隔、可选时间窗、任务字段）；也可用 `--local-dir` / `--remote-dir` / `--name` / `--strategy` / `--interval-minutes` / `--window` / `--exclude` / `--delete-extra` / `--keep-versions` / `--force` 非交互生成；无终端且无参数时写入最小模板。最小可用配置如下（其余字段均有安全默认值）：
+
 ```toml
-version = 1
-
 [schedule]
-interval_minutes = 30 # 轮询间隔（分钟）
+interval_minutes = 30 # 轮询间隔（分钟），1-10080
 
-# 允许同步的时间段（24小时制，支持跨夜如 22:00 - 06:00）
+# 可选：允许同步的时间段（24小时制，支持跨夜如 22:00-06:00；留空表示全天允许）
 [[schedule.allowed_windows]]
-start = "00:00"
-end = "08:00"
-
-[[schedule.allowed_windows]]
-start = "16:00"
-end = "23:59"
-
-[security]
-dry_run = false         # 全局演习模式开关
-max_delete_count = 20   # 单次任务删除数超过此值触发熔断
-max_delete_ratio = 0.10 # 单次任务删除比例超过 10% 触发熔断
-soft_delete = true      # 移入云端回收站，绝不物理删除
-chunk_size_mb = 8       # 分片上传块大小（必须为 256KB 的倍数）
+start = "22:00"
+end = "06:00"
 
 # 任务 1：打包快照备份（适合海量碎文件，如按 code 存放的 K 线目录）
 [[jobs]]
@@ -99,7 +88,6 @@ strategy = "archive"            # 策略: archive (打包快照) | sync (文件�
 exclude = ["*.tmp", ".git/**"]
 
   [jobs.archive_options]
-  format = "tar.zst"            # 多线程 Zstd 压缩
   keep_versions = 14            # 云端滚动保留最近 14 个快照，超期移入回收站
 
 # 任务 2：普通目录单向增量备份
@@ -113,8 +101,9 @@ exclude = ["*.log"]
 
   [jobs.sync_options]
   delete_extra = false          # false = 只增不删 (Copy), true = 单向镜像 (Sync)
-
 ```
+
+可选高级字段（默认不写入模板，一般无需配置）：`security.dry_run`、`security.max_delete_count`、`security.max_delete_ratio`、`security.chunk_size_mb`。已移出配置契约的历史字段（旧 `config.toml` 仍兼容读取）：`version`（仅接受 `1` 或省略）、`security.soft_delete`（仅接受 `true`）、`jobs[].archive_options.format`（仅接受 `tar.zst`）。云端删除始终移入回收站，不提供永久删除。
 
 ---
 
@@ -156,7 +145,7 @@ CREATE TABLE upload_sessions (
 
 ### 5.3 高可靠传输层（Resumable Upload & Integrity）
 
-* **分片上传协议**：使用 Google Drive `uploadType=resumable`，按 `chunk_size_mb`（默认 8MB，必须为 256KB 的倍数）分片。
+* **分片上传协议**：使用 Google Drive `uploadType=resumable`，按分片大小（默认 8MB，必须为 256KB 的倍数；高级可选字段 `security.chunk_size_mb` 可覆盖）分片。
 * **流式哈希（Streaming MD5）**：通过 `io.TeeReader` 在读取分片发送网络的同时实时计算 MD5，确保哈希值与实际发送字节完全一致。
 * **脏读防护**：发送每个分片前复核源文件的 `(mtime, size)`；若上传期间本地文件被修改，立即向 `session_uri` 发送 `DELETE` 终止当前会话，并在下一周期重传。
 * **Range 偏移量对齐**：每片收到 `308 Resume Incomplete` 后，强制解析响应头 `Range: bytes=0-N`，将本地文件指针 `Seek(N+1, 0)` 后再发下一片。
@@ -187,7 +176,7 @@ CREATE TABLE upload_sessions (
 ```bash
 gsync login                           # 启动 OAuth2 授权并将 Token 存入系统钥匙串
 gsync logout                          # 吊销云端 Token 并清除本地凭证
-gsync init                            # 在标准配置目录生成默认 config.toml 模板
+gsync init [flags]                    # 交互式引导或按参数生成 config.toml（无终端时写入最小模板）
 gsync run [--job <name>] [--dry-run]  # 立即执行一次备份（忽略时间窗限制）
 gsync daemon                          # 前台常驻运行，按配置的频率与时间窗调度
 gsync status                          # 查看登录状态、各 Job 最近备份时间与统计
