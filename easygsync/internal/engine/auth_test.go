@@ -54,6 +54,9 @@ func TestPersistedUnauthorizedStopsRemainingWork(t *testing.T) {
 		syncJob("first", firstDir, "/first", false),
 		syncJob("second", secondDir, "/second", false),
 	)
+	// This test pins the deterministic serial ordering (a.txt uploaded before
+	// b.txt fails); concurrent ordering is covered by TestSyncConcurrentUploads.
+	harness.cfg.Security.MaxConcurrentUploads = 1
 	harness.drive.mu.Lock()
 	harness.drive.findErr = func(name string) error {
 		if name == "b.txt" {

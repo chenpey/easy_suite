@@ -36,12 +36,14 @@ const (
 	defaultMaxDeleteCount  = 20
 	defaultMaxDeleteRatio  = 0.10
 	defaultChunkSizeMB     = 8.0
+	defaultUploadWorkers   = 4
 	defaultKeepVersions    = 14
 	defaultArchiveFormat   = "tar.zst"
 
-	minChunkSizeMB = 0.25
-	maxChunkSizeMB = 256.0
-	chunkAlignByte = 256 * 1024
+	minChunkSizeMB   = 0.25
+	maxChunkSizeMB   = 256.0
+	maxUploadWorkers = 16
+	chunkAlignByte   = 256 * 1024
 
 	minIntervalMinutes = 1
 	maxIntervalMinutes = 10080
@@ -88,6 +90,11 @@ type SecurityConfig struct {
 	// refused.
 	SoftDelete  *bool   `toml:"soft_delete"`
 	ChunkSizeMB float64 `toml:"chunk_size_mb"`
+	// MaxConcurrentUploads bounds how many sync uploads run in parallel. The
+	// default 4 mirrors rclone's transfer default and restic's backend
+	// connections: enough to hide per-file latency without tripping Drive rate
+	// limits. 1 restores strictly sequential uploads.
+	MaxConcurrentUploads int `toml:"max_concurrent_uploads"`
 }
 
 // JobConfig is one backup job.
@@ -149,6 +156,11 @@ func parseForOS(data []byte, goos string) (*Config, error) {
 		return nil, fmt.Errorf("parse toml: %w", err)
 	}
 	cfg.applyDefaults(probe)
+	if probe.Security != nil && probe.Security.MaxConcurrentUploads != nil &&
+		(*probe.Security.MaxConcurrentUploads < 1 || *probe.Security.MaxConcurrentUploads > maxUploadWorkers) {
+		return nil, fmt.Errorf("security.max_concurrent_uploads must be between 1 and %d (got %d)",
+			maxUploadWorkers, *probe.Security.MaxConcurrentUploads)
+	}
 
 	if err := cfg.validate(goos); err != nil {
 		return nil, err
@@ -163,9 +175,10 @@ type defaultsProbe struct {
 		IntervalMinutes *int `toml:"interval_minutes"`
 	} `toml:"schedule"`
 	Security *struct {
-		MaxDeleteCount *int     `toml:"max_delete_count"`
-		MaxDeleteRatio *float64 `toml:"max_delete_ratio"`
-		ChunkSizeMB    *float64 `toml:"chunk_size_mb"`
+		MaxDeleteCount       *int     `toml:"max_delete_count"`
+		MaxDeleteRatio       *float64 `toml:"max_delete_ratio"`
+		ChunkSizeMB          *float64 `toml:"chunk_size_mb"`
+		MaxConcurrentUploads *int     `toml:"max_concurrent_uploads"`
 	} `toml:"security"`
 }
 
@@ -181,6 +194,9 @@ func (c *Config) applyDefaults(probe defaultsProbe) {
 	}
 	if probe.Security == nil || probe.Security.ChunkSizeMB == nil {
 		c.Security.ChunkSizeMB = defaultChunkSizeMB
+	}
+	if probe.Security == nil || probe.Security.MaxConcurrentUploads == nil {
+		c.Security.MaxConcurrentUploads = defaultUploadWorkers
 	}
 }
 
@@ -312,6 +328,13 @@ func (s *SecurityConfig) validate() error {
 	}
 	if bytes := chunkSizeBytes(s.ChunkSizeMB); bytes%chunkAlignByte != 0 {
 		return fmt.Errorf("security.chunk_size_mb must produce a multiple of 256KiB (got %v MiB = %d bytes)", s.ChunkSizeMB, bytes)
+	}
+	if s.MaxConcurrentUploads == 0 {
+		// Structs built directly (outside Parse) leave the field unset.
+		s.MaxConcurrentUploads = defaultUploadWorkers
+	}
+	if s.MaxConcurrentUploads < 1 || s.MaxConcurrentUploads > maxUploadWorkers {
+		return fmt.Errorf("security.max_concurrent_uploads must be between 1 and %d (got %d)", maxUploadWorkers, s.MaxConcurrentUploads)
 	}
 	return nil
 }
@@ -530,6 +553,15 @@ func (c *Config) ChunkSizeBytes() int64 {
 
 func chunkSizeBytes(chunkSizeMB float64) int64 {
 	return int64(math.Round(chunkSizeMB * 1024 * 1024))
+}
+
+// ConcurrentUploads returns how many sync uploads may run at once. Configs
+// built directly in tests may leave the field at zero, which means the default.
+func (c *Config) ConcurrentUploads() int {
+	if c.Security.MaxConcurrentUploads < 1 {
+		return defaultUploadWorkers
+	}
+	return c.Security.MaxConcurrentUploads
 }
 
 // IsEnabled reports whether the job runs during a full run/daemon cycle.

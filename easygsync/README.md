@@ -152,6 +152,7 @@ exclude = ["*.log"]
 | `security.max_delete_count` | int | `20` | 单次最大删除文件数阈值（`0` 表示按比例控制） |
 | `security.max_delete_ratio` | float | `0.10` | 单次最大删除比例阈值（`[0, 1]`） |
 | `security.chunk_size_mb` | float | `8` | 分片大小（`(0, 256]` 且为 256KiB 整数倍） |
+| `security.max_concurrent_uploads` | int | `4` | `sync` 策略的跨文件并发上传数（`1`–`16`），默认与 rclone `--transfers 4`、restic 5 连接相当；`1` 恢复串行，多文件场景可提升吞吐，单文件仍按分片顺序上传并保留断点续传与 MD5 校验 |
 
 > 云端删除始终移入回收站（30 天可恢复），不支持永久删除。旧版本生成的 `version`、`security.soft_delete`、`jobs[].archive_options.format` 字段已从配置契约中移除，但旧文件仍可读取（仅接受历史上的合法值 `1` / `true` / `tar.zst`），新模板与文档不再出现。
 

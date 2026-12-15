@@ -7,6 +7,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/chenpey/easy_suite/easygsync/internal/drive"
 	"github.com/chenpey/easy_suite/easygsync/internal/scanner"
@@ -116,8 +118,8 @@ func (ex *jobExecutor) runSync(stopCtx, forceCtx context.Context) (string, error
 		}
 	}
 
-	if ex.fileErr != nil {
-		return statusFailed, ex.fileErr
+	if fileErr := ex.firstFileError(); fileErr != nil {
+		return statusFailed, fileErr
 	}
 	return statusSuccess, nil
 }
@@ -330,24 +332,84 @@ func (ex *jobExecutor) applySyncMtimeUpdates(forceCtx context.Context, plan *syn
 	return nil
 }
 
-// applySyncUploads uploads every planned file. A single failed file is recorded
-// and the job keeps going; an interruption or a gone credential stops the job.
+// applySyncUploads uploads every planned file with up to
+// security.max_concurrent_uploads workers. Each file keeps its own resumable
+// session, streaming md5 and end-to-end integrity check; concurrency only
+// overlaps distinct files. A single failed file is recorded and the job keeps
+// going; an interruption or a gone credential stops scheduling new files and
+// lets in-flight uploads pause at their next chunk boundary.
 func (ex *jobExecutor) applySyncUploads(stopCtx, forceCtx context.Context, plan *syncPlan) (string, error) {
-	for _, pending := range plan.uploads {
-		if stopCtx.Err() != nil {
-			return statusInterrupted, drive.ErrOperationInterrupted
+	if len(plan.uploads) == 0 {
+		return statusSuccess, nil
+	}
+	workers := ex.engine.cfg.ConcurrentUploads()
+	if workers > len(plan.uploads) {
+		workers = len(plan.uploads)
+	}
+	uploadCtx, cancelUploads := context.WithCancel(stopCtx)
+	defer cancelUploads()
+
+	var (
+		next      atomic.Int64
+		completed atomic.Int64
+		wg        sync.WaitGroup
+		stopMu    sync.Mutex
+		stopped   bool
+		stopErr   error
+	)
+	stopJob := func(err error) {
+		stopMu.Lock()
+		if !stopped {
+			stopped = true
+			stopErr = err
 		}
-		err := ex.uploadSyncFile(stopCtx, forceCtx, pending)
-		if err == nil {
-			continue
+		stopMu.Unlock()
+		cancelUploads()
+	}
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if uploadCtx.Err() != nil {
+					return
+				}
+				index := int(next.Add(1) - 1)
+				if index >= len(plan.uploads) {
+					return
+				}
+				err := ex.uploadSyncFile(uploadCtx, forceCtx, plan.uploads[index])
+				completed.Add(1)
+				if err == nil {
+					continue
+				}
+				switch {
+				case IsAuthExpired(err):
+					stopJob(err)
+					return
+				case isInterruption(uploadCtx, err):
+					stopJob(err)
+					return
+				default:
+					ex.recordFileFailure(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if stopped {
+		if IsAuthExpired(stopErr) {
+			return statusFailed, stopErr
 		}
-		if isInterruption(stopCtx, err) {
-			return statusInterrupted, err
-		}
-		if IsAuthExpired(err) {
-			return statusFailed, err
-		}
-		ex.recordFileFailure(err)
+		return statusInterrupted, stopErr
+	}
+	// A stop signal only interrupts between files: an upload that finished its
+	// final chunk after the signal still commits and counts as success when it
+	// was the last pending file, matching the sequential loop semantics.
+	if stopCtx.Err() != nil && completed.Load() < int64(len(plan.uploads)) {
+		return statusInterrupted, drive.ErrOperationInterrupted
 	}
 	return statusSuccess, nil
 }
@@ -402,8 +464,7 @@ func (ex *jobExecutor) uploadSyncFile(stopCtx, forceCtx context.Context, pending
 	}, true); err != nil {
 		return err
 	}
-	ex.filesUploaded++
-	ex.bytesUploaded += result.Size
+	ex.addUploaded(result.Size)
 	ex.engine.logger.Info("engine: uploaded file",
 		"job", ex.job.Name, "rel_path", pending.file.RelPath, "file_id", result.FileID, "bytes", result.Size)
 	return nil
@@ -453,7 +514,7 @@ func (ex *jobExecutor) adoptOrReuseRemoteFile(stopCtx, forceCtx context.Context,
 	}, true); err != nil {
 		return false, "", err
 	}
-	ex.filesSkipped++
+	ex.addSkipped()
 	ex.engine.logger.Info("engine: adopted matching cloud file without uploading",
 		"job", ex.job.Name, "rel_path", pending.file.RelPath, "file_id", remote.ID)
 	return true, "", nil

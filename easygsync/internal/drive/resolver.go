@@ -34,13 +34,29 @@ type FolderClient interface {
 type PathResolver struct {
 	client FolderClient
 
-	mu    sync.Mutex
-	cache map[string]string
+	mu       sync.Mutex
+	cache    map[string]string
+	inflight map[string]*folderCall
+}
+
+// folderCall is the shared outcome of one in-flight folder lookup/create for a
+// cache key. Concurrent callers for the same key wait on done instead of
+// issuing a second Drive request, so parallel upload workers can never create
+// duplicate same-name folders.
+type folderCall struct {
+	done  chan struct{}
+	id    string
+	found bool
+	err   error
 }
 
 // NewPathResolver returns a resolver backed by client.
 func NewPathResolver(client FolderClient) *PathResolver {
-	return &PathResolver{client: client, cache: make(map[string]string)}
+	return &PathResolver{
+		client:   client,
+		cache:    make(map[string]string),
+		inflight: make(map[string]*folderCall),
+	}
 }
 
 // Reset drops every cached folder ID.
@@ -72,31 +88,14 @@ func (r *PathResolver) ResolveDir(stopCtx, forceCtx context.Context, remoteDir s
 		}
 		built = path.Join(built, segment)
 		key := absolutePathKey(built)
-		if cached, ok := r.lookup(key); ok {
-			parentID = cached
-			continue
+		childID, found, resolveErr := r.resolveSegment(stopCtx, forceCtx, key, parentID, segment, createMissing)
+		if resolveErr != nil {
+			return "", false, resolveErr
 		}
-		child, findErr := r.client.FindChildByName(stopCtx, forceCtx, parentID, segment, true)
-		if findErr != nil {
-			return "", false, findErr
-		}
-		if child != nil && child.ID != "" {
-			r.store(key, child.ID)
-			parentID = child.ID
-			continue
-		}
-		if !createMissing {
+		if !found {
 			return "", false, nil
 		}
-		createdID, createErr := r.client.CreateFolder(stopCtx, forceCtx, parentID, segment)
-		if createErr != nil {
-			return "", false, createErr
-		}
-		if createdID == "" {
-			return "", false, fmt.Errorf("drive: created folder %q returned no ID", segment)
-		}
-		r.store(key, createdID)
-		parentID = createdID
+		parentID = childID
 	}
 	return parentID, true, nil
 }
@@ -129,33 +128,88 @@ func (r *PathResolver) EnsureParentDirs(stopCtx, forceCtx context.Context, rootF
 		}
 		built = path.Join(built, segment)
 		key := relativePathKey(rootFolderID, built)
-		if cached, ok := r.lookup(key); ok {
-			parentID = cached
-			continue
+		childID, found, resolveErr := r.resolveSegment(stopCtx, forceCtx, key, parentID, segment, createMissing)
+		if resolveErr != nil {
+			return "", false, resolveErr
 		}
-		child, findErr := r.client.FindChildByName(stopCtx, forceCtx, parentID, segment, true)
-		if findErr != nil {
-			return "", false, findErr
-		}
-		if child != nil && child.ID != "" {
-			r.store(key, child.ID)
-			parentID = child.ID
-			continue
-		}
-		if !createMissing {
+		if !found {
 			return "", false, nil
 		}
-		createdID, createErr := r.client.CreateFolder(stopCtx, forceCtx, parentID, segment)
-		if createErr != nil {
-			return "", false, createErr
-		}
-		if createdID == "" {
-			return "", false, fmt.Errorf("drive: created folder %q returned no ID", segment)
-		}
-		r.store(key, createdID)
-		parentID = createdID
+		parentID = childID
 	}
 	return parentID, true, nil
+}
+
+// resolveSegment resolves one cached folder segment, collapsing concurrent
+// lookups for the same key into a single Drive request. A waiter that needs to
+// create a missing folder after a lookup-only leader found nothing retries and
+// becomes the leader itself.
+func (r *PathResolver) resolveSegment(stopCtx, forceCtx context.Context, key, parentID, segment string, createMissing bool) (string, bool, error) {
+	for {
+		if cached, ok := r.lookup(key); ok {
+			return cached, true, nil
+		}
+		r.mu.Lock()
+		if cached, ok := r.cache[key]; ok {
+			r.mu.Unlock()
+			return cached, true, nil
+		}
+		if call, ok := r.inflight[key]; ok {
+			r.mu.Unlock()
+			select {
+			case <-call.done:
+				if call.err != nil {
+					return "", false, call.err
+				}
+				if call.found {
+					return call.id, true, nil
+				}
+				if !createMissing {
+					return "", false, nil
+				}
+				continue
+			case <-stopCtx.Done():
+				return "", false, ErrOperationInterrupted
+			}
+		}
+		call := &folderCall{done: make(chan struct{})}
+		r.inflight[key] = call
+		r.mu.Unlock()
+
+		id, found, err := r.locateOrCreateSegment(stopCtx, forceCtx, parentID, segment, createMissing)
+		if err == nil && found && id != "" {
+			r.store(key, id)
+		}
+		call.id, call.found, call.err = id, found, err
+		r.mu.Lock()
+		delete(r.inflight, key)
+		r.mu.Unlock()
+		close(call.done)
+		return id, found, err
+	}
+}
+
+// locateOrCreateSegment performs the actual lookup/create request of one
+// folder segment.
+func (r *PathResolver) locateOrCreateSegment(stopCtx, forceCtx context.Context, parentID, segment string, createMissing bool) (string, bool, error) {
+	child, findErr := r.client.FindChildByName(stopCtx, forceCtx, parentID, segment, true)
+	if findErr != nil {
+		return "", false, findErr
+	}
+	if child != nil && child.ID != "" {
+		return child.ID, true, nil
+	}
+	if !createMissing {
+		return "", false, nil
+	}
+	createdID, createErr := r.client.CreateFolder(stopCtx, forceCtx, parentID, segment)
+	if createErr != nil {
+		return "", false, createErr
+	}
+	if createdID == "" {
+		return "", false, fmt.Errorf("drive: created folder %q returned no ID", segment)
+	}
+	return createdID, true, nil
 }
 
 // rootFolderID resolves and caches the My Drive root folder ID. A readable

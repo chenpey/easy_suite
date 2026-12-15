@@ -5,7 +5,9 @@ import (
 	"crypto/md5"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestPathResolverRootCanonicalID(t *testing.T) {
@@ -254,4 +256,111 @@ func TestPathResolverRelativeCacheIsRootScoped(t *testing.T) {
 	if len(inB) != 1 || inB[0].Name != "sub" || inB[0].ID != subB {
 		t.Fatalf("children of /B = %+v, want the sub folder %q", inB, subB)
 	}
+}
+
+// TestPathResolverConcurrentEnsureParentDirs creates each folder segment once.
+// Parallel upload workers resolving the same directory path must share one
+// lookup/create instead of producing duplicate same-name folders.
+func TestPathResolverConcurrentEnsureParentDirs(t *testing.T) {
+	ctx := context.Background()
+	client := newBlockingFolderClient()
+	resolver := NewPathResolver(client)
+
+	const callers = 8
+	type outcome struct {
+		id    string
+		found bool
+		err   error
+	}
+	results := make([]outcome, callers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			<-start
+			id, found, err := resolver.EnsureParentDirs(ctx, ctx, "root-id", "nested/deep/file.txt", true)
+			results[index] = outcome{id: id, found: found, err: err}
+		}(i)
+	}
+	close(start)
+	select {
+	case <-client.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first folder lookup never started")
+	}
+	// Give the other callers time to queue behind the in-flight lookup before
+	// letting the leader finish.
+	time.Sleep(50 * time.Millisecond)
+	close(client.release)
+	wg.Wait()
+
+	for i, result := range results {
+		if result.err != nil || !result.found || result.id == "" {
+			t.Fatalf("caller %d = (%q, %v, %v), want a folder ID", i, result.id, result.found, result.err)
+		}
+		if result.id != results[0].id {
+			t.Fatalf("caller %d resolved %q, caller 0 resolved %q", i, result.id, results[0].id)
+		}
+	}
+	if client.finds != 2 {
+		t.Errorf("FindChildByName calls = %d, want 2 (nested and deep)", client.finds)
+	}
+	if client.creates != 2 {
+		t.Errorf("CreateFolder calls = %d, want 2 (nested and deep)", client.creates)
+	}
+}
+
+// blockingFolderClient is a minimal FolderClient whose first FindChildByName
+// blocks until release, so concurrent resolver callers overlap deterministically.
+type blockingFolderClient struct {
+	mu      sync.Mutex
+	folders map[string]string
+	finds   int
+	creates int
+	seq     int
+
+	enteredOnce sync.Once
+	entered     chan struct{}
+	release     chan struct{}
+}
+
+func newBlockingFolderClient() *blockingFolderClient {
+	return &blockingFolderClient{
+		folders: make(map[string]string),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (c *blockingFolderClient) GetFile(context.Context, context.Context, string) (*RemoteFile, error) {
+	return &RemoteFile{ID: "root-id", Name: "My Drive", MimeType: FolderMimeType}, nil
+}
+
+func (c *blockingFolderClient) FindChildByName(_ context.Context, _ context.Context, parentID, name string, wantFolder bool) (*RemoteFile, error) {
+	if !wantFolder {
+		return nil, nil
+	}
+	key := parentID + "/" + name
+	c.mu.Lock()
+	c.finds++
+	id, ok := c.folders[key]
+	c.mu.Unlock()
+	c.enteredOnce.Do(func() { close(c.entered) })
+	<-c.release
+	if !ok {
+		return nil, nil
+	}
+	return &RemoteFile{ID: id, Name: name, MimeType: FolderMimeType}, nil
+}
+
+func (c *blockingFolderClient) CreateFolder(_ context.Context, _ context.Context, parentID, name string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.creates++
+	c.seq++
+	id := fmt.Sprintf("folder-%d", c.seq)
+	c.folders[parentID+"/"+name] = id
+	return id, nil
 }

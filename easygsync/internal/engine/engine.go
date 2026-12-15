@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/chenpey/easy_suite/easygsync/internal/config"
@@ -315,6 +316,10 @@ type jobExecutor struct {
 	filter   *scanner.Filter
 	resolver *drive.PathResolver
 
+	// mu guards the counters, rootFolderID and fileErr, which concurrent upload
+	// workers update in parallel.
+	mu sync.Mutex
+
 	// rootFolderID is the canonical folder ID of remote_dir, resolved lazily and
 	// reused for the whole job.
 	rootFolderID string
@@ -355,11 +360,36 @@ func isInterruption(stopCtx context.Context, err error) bool {
 
 // recordFileFailure remembers the first per-file failure and keeps going.
 func (ex *jobExecutor) recordFileFailure(err error) {
+	ex.mu.Lock()
 	if ex.fileErr == nil {
 		ex.fileErr = err
 	}
+	ex.mu.Unlock()
 	ex.engine.logger.Warn("engine: file failed, the job continues and retries it next run",
 		"job", ex.job.Name, "error", err)
+}
+
+// addUploaded records one verified upload; concurrent workers call it after
+// their per-file commit succeeds.
+func (ex *jobExecutor) addUploaded(size int64) {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	ex.filesUploaded++
+	ex.bytesUploaded += size
+}
+
+// addSkipped records one file skipped by adoption.
+func (ex *jobExecutor) addSkipped() {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	ex.filesSkipped++
+}
+
+// firstFileError returns the first per-file failure recorded during the job.
+func (ex *jobExecutor) firstFileError() error {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	return ex.fileErr
 }
 
 // requireLocalDir enforces that local_dir exists and is a directory. A missing
@@ -378,15 +408,23 @@ func (ex *jobExecutor) requireLocalDir() error {
 // resolveRoot resolves the canonical folder ID of remote_dir, caching it for the
 // rest of the job.
 func (ex *jobExecutor) resolveRoot(stopCtx, forceCtx context.Context, createMissing bool) (string, bool, error) {
-	if ex.rootFolderID != "" {
-		return ex.rootFolderID, true, nil
+	ex.mu.Lock()
+	cached := ex.rootFolderID
+	ex.mu.Unlock()
+	if cached != "" {
+		return cached, true, nil
 	}
 	folderID, found, err := ex.resolver.ResolveDir(stopCtx, forceCtx, ex.job.RemoteDir, createMissing)
 	if err != nil {
 		return "", false, err
 	}
 	if found {
-		ex.rootFolderID = folderID
+		ex.mu.Lock()
+		if ex.rootFolderID == "" {
+			ex.rootFolderID = folderID
+		}
+		folderID = ex.rootFolderID
+		ex.mu.Unlock()
 	}
 	return folderID, found, nil
 }

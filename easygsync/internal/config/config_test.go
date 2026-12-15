@@ -114,6 +114,27 @@ func TestChunkSizeDefault(t *testing.T) {
 	}
 }
 
+func TestMaxConcurrentUploadsValidation(t *testing.T) {
+	cfg := mustParse(t, buildConfig(defaultScheduleBody, defaultSecurityBody, syncJobBody))
+	if got := cfg.ConcurrentUploads(); got != 4 {
+		t.Errorf("default ConcurrentUploads() = %d, want 4", got)
+	}
+
+	enabled := mustParse(t, buildConfig(defaultScheduleBody, defaultSecurityBody+"\nmax_concurrent_uploads = 8", syncJobBody))
+	if got := enabled.ConcurrentUploads(); got != 8 {
+		t.Errorf("ConcurrentUploads() = %d, want 8", got)
+	}
+
+	for _, value := range []string{"0", "-1", "17"} {
+		data := buildConfig(defaultScheduleBody, defaultSecurityBody+"\nmax_concurrent_uploads = "+value, syncJobBody)
+		if _, err := Parse([]byte(data)); err == nil {
+			t.Errorf("max_concurrent_uploads = %s must be rejected", value)
+		} else if !strings.Contains(err.Error(), "max_concurrent_uploads") {
+			t.Errorf("error %q must mention max_concurrent_uploads", err)
+		}
+	}
+}
+
 func TestSoftDeleteFalseRejected(t *testing.T) {
 	data := buildConfig(defaultScheduleBody, defaultSecurityBody+"\nsoft_delete = false", syncJobBody)
 	if _, err := Parse([]byte(data)); err == nil {

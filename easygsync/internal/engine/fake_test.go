@@ -59,6 +59,9 @@ type fakeDrive struct {
 	// use it to modify a source file after the read-only scan and before packing.
 	onListChildren func()
 
+	// beforeUpload runs at the very start of UploadResumable, before the fake
+	// lock is taken, so concurrency tests can observe overlapping uploads.
+	beforeUpload func(relPath string)
 	// findErr is consulted on every FindChildByName call; a test returns
 	// drive.ErrUnauthorized for one name to fail exactly one file.
 	findErr func(name string) error
@@ -311,6 +314,12 @@ func (f *fakeDrive) AbortUploadSession(forceCtx context.Context, sessionURI stri
 }
 
 func (f *fakeDrive) UploadResumable(stopCtx, forceCtx context.Context, req drive.UploadRequest, sessions drive.SessionStore) (*drive.UploadResult, error) {
+	f.mu.Lock()
+	beforeUpload := f.beforeUpload
+	f.mu.Unlock()
+	if beforeUpload != nil {
+		beforeUpload(req.RelPath)
+	}
 	size, mtimeNS, digest, err := localFileIdentity(req.LocalAbsPath)
 	if err != nil {
 		return nil, err

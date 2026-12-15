@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -585,6 +587,80 @@ func TestSyncPlanCoversUnreadable(t *testing.T) {
 	for _, testCase := range cases {
 		if got := plan.coversUnreadable(testCase.relPath); got != testCase.want {
 			t.Errorf("coversUnreadable(%q) = %v, want %v", testCase.relPath, got, testCase.want)
+		}
+	}
+}
+
+// TestSyncConcurrentUploads covers security.max_concurrent_uploads: parallel
+// workers overlap distinct file uploads, still resolve shared folders once and
+// commit every verified file to sync_state.
+func TestSyncConcurrentUploads(t *testing.T) {
+	localDir := t.TempDir()
+	const files = 4
+	for i := 0; i < files; i++ {
+		writeTestFile(t, localDir, fmt.Sprintf("nested/file-%d.txt", i), fmt.Sprintf("content-%d", i))
+	}
+
+	harness := newHarness(t, syncJob("docs", localDir, "/backups", false))
+	harness.cfg.Security.MaxConcurrentUploads = files
+
+	var active, maxActive, arrived atomic.Int64
+	release := make(chan struct{})
+	harness.drive.mu.Lock()
+	harness.drive.beforeUpload = func(string) {
+		current := active.Add(1)
+		for {
+			peak := maxActive.Load()
+			if current <= peak || maxActive.CompareAndSwap(peak, current) {
+				break
+			}
+		}
+		if arrived.Add(1) == 2 {
+			close(release)
+		}
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
+		active.Add(-1)
+	}
+	harness.drive.mu.Unlock()
+
+	summary, err := harness.run(RunOptions{})
+	if err != nil {
+		t.Fatalf("concurrent run: %v", err)
+	}
+	if summary.Jobs[0].Status != statusSuccess {
+		t.Fatalf("summary status = %q, want %q", summary.Jobs[0].Status, statusSuccess)
+	}
+	if got := maxActive.Load(); got < 2 {
+		t.Fatalf("max active uploads = %d, want >= 2 (workers did not overlap)", got)
+	}
+	if got, want := summary.Jobs[0].FilesUploaded, files; got != want {
+		t.Fatalf("FilesUploaded = %d, want %d", got, want)
+	}
+	if got := harness.syncRows("docs"); got != files {
+		t.Fatalf("sync_state rows = %d, want %d", got, files)
+	}
+	if got := harness.drive.createFolderCalls; got != 2 {
+		t.Fatalf("createFolderCalls = %d, want 2 (/backups and nested, no duplicates)", got)
+	}
+	folderID, found := harness.drive.findPath("/backups/nested")
+	if !found {
+		t.Fatal("/backups/nested was not created")
+	}
+	for i := 0; i < files; i++ {
+		relPath := fmt.Sprintf("nested/file-%d.txt", i)
+		record, err := harness.store.GetSyncRecord(context.Background(), "docs", relPath)
+		if err != nil {
+			t.Fatalf("read sync_state %s: %v", relPath, err)
+		}
+		remote := harness.drive.childByName(folderID, fmt.Sprintf("file-%d.txt", i))
+		if remote == nil || remote.ID != record.FileID {
+			t.Fatalf("cloud file for %s = %+v, want sync_state file %q", relPath, remote, record.FileID)
+		}
+		if content := string(harness.drive.blob(t, record.FileID)); content != fmt.Sprintf("content-%d", i) {
+			t.Fatalf("uploaded content of %s = %q, want content-%d", relPath, content, i)
 		}
 	}
 }
