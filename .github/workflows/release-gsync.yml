@@ -44,13 +44,13 @@ jobs:
           GSYNC_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          if [[ -z "${GSYNC_CLIENT_ID}" || -z "${GSYNC_CLIENT_SECRET}" ]]; then
+            echo "::error::repository secrets GSYNC_CLIENT_ID and GSYNC_CLIENT_SECRET are required so released binaries can run 'gsync login' without a user-supplied credentials.json" >&2
+            exit 1
+          fi
           ldflags="-s -w -X github.com/chenpey/easy_suite/easygsync/internal/cli.version=${GSYNC_VERSION}"
-          if [[ -n "${GSYNC_CLIENT_ID}" ]]; then
-            ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientID=${GSYNC_CLIENT_ID}"
-          fi
-          if [[ -n "${GSYNC_CLIENT_SECRET}" ]]; then
-            ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientSecret=${GSYNC_CLIENT_SECRET}"
-          fi
+          ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientID=${GSYNC_CLIENT_ID}"
+          ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientSecret=${GSYNC_CLIENT_SECRET}"
 
           mkdir -p dist
           targets=(

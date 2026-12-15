@@ -165,7 +165,7 @@ gsync installed.
 
   binary   : $bin_path
   config   : $home_dir/config.toml
-  oauth    : $home_dir/credentials.json   (Google Cloud "Desktop app" JSON)
+  oauth    : embedded in the binary, or override with $home_dir/credentials.json
   state    : $home_dir/state.db, token.enc, sync.lock, tmp/
   logs     : $home_dir/logs/gsync.log
 
@@ -179,8 +179,9 @@ Open a new terminal (or run: . "$profile"), then:
 EOF
 
 if [ ! -f "$home_dir/credentials.json" ]; then
-	log "next: drop your OAuth client JSON at $home_dir/credentials.json"
-	log "      then edit $home_dir/config.toml (local_dir / remote_dir)"
+	log "note: if this build has no embedded OAuth client, put the Google Cloud"
+	log "      \"Desktop app\" JSON at $home_dir/credentials.json"
+	log "next: edit $home_dir/config.toml (local_dir / remote_dir)"
 fi
 
 if command -v gsync >/dev/null 2>&1; then

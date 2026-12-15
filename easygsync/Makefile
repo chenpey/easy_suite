@@ -7,6 +7,12 @@ DIST_DIR := dist
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo development)
 MODULE := github.com/chenpey/easy_suite/easygsync
 LDFLAGS := -s -w -X $(MODULE)/internal/cli.version=$(VERSION)
+ifneq ($(strip $(GSYNC_CLIENT_ID)),)
+LDFLAGS += -X $(MODULE)/internal/auth.DefaultClientID=$(GSYNC_CLIENT_ID)
+endif
+ifneq ($(strip $(GSYNC_CLIENT_SECRET)),)
+LDFLAGS += -X $(MODULE)/internal/auth.DefaultClientSecret=$(GSYNC_CLIENT_SECRET)
+endif
 
 .PHONY: build test test-norace lint clean build-all
 

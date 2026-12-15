@@ -64,10 +64,12 @@ func LoadClientConfig(credentialsPath string) (*ClientConfig, error) {
 		Endpoints:    DefaultEndpoints(),
 	}
 
+	filePresent := false
 	if credentialsPath != "" {
 		data, err := os.ReadFile(credentialsPath)
 		switch {
 		case err == nil:
+			filePresent = true
 			var parsed credentialsFile
 			if err := json.Unmarshal(data, &parsed); err != nil {
 				return nil, fmt.Errorf("parse credentials file %s: %w", credentialsPath, err)
@@ -88,7 +90,14 @@ func LoadClientConfig(credentialsPath string) (*ClientConfig, error) {
 	}
 
 	if cfg.ClientID == "" {
-		return nil, ErrMissingClientID
+		switch {
+		case credentialsPath == "":
+			return nil, fmt.Errorf("%w: place Google OAuth desktop client credentials in credentials.json", ErrMissingClientID)
+		case filePresent:
+			return nil, fmt.Errorf("%w: %s contains no client_id", ErrMissingClientID, credentialsPath)
+		default:
+			return nil, fmt.Errorf("%w: place the Google OAuth desktop client JSON at %s", ErrMissingClientID, credentialsPath)
+		}
 	}
 	return cfg, nil
 }

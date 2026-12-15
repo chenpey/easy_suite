@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -78,8 +79,20 @@ func TestLoadClientConfigLDflagsFallback(t *testing.T) {
 // TestLoadClientConfigMissingClientID covers the exit-code-4 error path.
 func TestLoadClientConfigMissingClientID(t *testing.T) {
 	withLDFlags(t, "", "")
-	if _, err := LoadClientConfig(filepath.Join(t.TempDir(), "credentials.json")); !errors.Is(err, ErrMissingClientID) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	_, err := LoadClientConfig(path)
+	if !errors.Is(err, ErrMissingClientID) {
 		t.Fatalf("LoadClientConfig error = %v, want ErrMissingClientID", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("LoadClientConfig error = %q, want it to name %s", err, path)
+	}
+
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("write empty credentials file: %v", err)
+	}
+	if _, err := LoadClientConfig(path); !errors.Is(err, ErrMissingClientID) || !strings.Contains(err.Error(), "no client_id") {
+		t.Fatalf("LoadClientConfig on empty credentials = %v, want ErrMissingClientID naming the missing field", err)
 	}
 }
 

@@ -194,7 +194,7 @@
     Write-Host ''
     Write-Host "  binary   : $binPath"
     Write-Host "  config   : $configFile"
-    Write-Host "  oauth    : $credFile   (Google Cloud ""Desktop app"" JSON)"
+    Write-Host "  oauth    : embedded in the binary, or override with $credFile"
     Write-Host "  state    : state.db, token.enc, sync.lock, tmp/ under $homeDir"
     Write-Host "  logs     : $homeDir\logs\gsync.log"
     Write-Host ''
@@ -210,8 +210,9 @@
     Write-Host "  schtasks /Create /TN ""gsync"" /TR ""\""$binPath\"" daemon"" /SC ONLOGON /RL LIMITED"
 
     if (-not (Test-Path -LiteralPath $credFile)) {
-        Write-Log "next: drop your OAuth client JSON at $credFile"
-        Write-Log "      then edit $configFile (local_dir / remote_dir)"
+        Write-Log "note: if this build has no embedded OAuth client, put the Google Cloud"
+        Write-Log "      Desktop app JSON at $credFile"
+        Write-Log "next: edit $configFile (local_dir / remote_dir)"
     }
 
     $existing = Get-Command gsync -ErrorAction SilentlyContinue

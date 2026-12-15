@@ -685,7 +685,7 @@ easy_suite/
 
 ### 3.4 构建与发布文件
 - **`easygsync/Makefile`**：
-  - `build`：本机 `CGO_ENABLED=0 go build -trimpath -ldflags "..." -o bin/gsync ./cmd/gsync`
+  - `build`：本机 `CGO_ENABLED=0 go build -trimpath -ldflags "..." -o bin/gsync ./cmd/gsync`；传入环境变量 `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET` 时自动追加 OAuth 默认凭据 `-X` 注入（`build-all` 同样适用）
   - `test`：`go test -race -count=1 ./...`（或在无 race 平台回退 `go test -count=1 ./...`）
   - `lint`：检查 `gofmt -l .` 为空 + `go vet ./...`
   - `clean`：清理 `bin/` 与 `dist/`
@@ -697,7 +697,7 @@ easy_suite/
 - **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录，与现有 `release-easymac.yml` 同级）：
   - 触发：`push.tags: ["gsync-v*"]` 与 `workflow_dispatch`
   - `defaults.run.working-directory: easygsync`
-  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（可选注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
+  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（必须注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`，缺失时构建直接失败，避免发布无法登录的二进制）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
 - **`easygsync/install.sh`**（随 Release 发布的一键安装器，POSIX sh）：
   - 平台探测：`Darwin` 仅 `arm64`（Intel 直接报错退出），`Linux` 支持 `amd64`/`arm64`；其他 OS 指向 Release 页面的 Windows 产物（Windows 改用 `install.ps1`）。
   - 下载 `gsync-<os>-<arch>` 与 `SHA256SUMS.txt`（默认 `releases/latest/download`，`GSYNC_VERSION` 可指定标签）→ 用 `sha256sum`/`shasum` 校验 → `install -m 0755` 到 `$GSYNC_HOME/bin/gsync`（默认 `~/.gsync`），macOS 去掉 `com.apple.quarantine`。
@@ -896,7 +896,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 - **`ClientID` / `ClientSecret` 读取优先级**（文件名统一遵循 spec §3.1 为复数 `credentials.json`）：
   1. `<ConfigDir>/credentials.json` 存在时最高优先：支持 Google Cloud Console 下载的标准格式 `{"installed":{"client_id":"...","client_secret":"...","auth_uri":"...","token_uri":"..."}}`，并兼容扁平 JSON `{"client_id":"...","client_secret":"..."}`。
   2. 回退到编译期 `-ldflags` 注入的 `auth.DefaultClientID` / `auth.DefaultClientSecret`。
-  3. 若仍无非空 `client_id`，返回 `ErrMissingClientID`（退出码 `4`）。
+  3. 若仍无非空 `client_id`，返回包装后的 `ErrMissingClientID`（退出码 `4`，错误信息包含应放置的 `credentials.json` 路径或缺失字段说明）。
 
 ### 4.6 Google API 端点与协议要点
 所有 Base URL 均可通过 `ClientConfig` / `Endpoints` 注入（测试指向 `httptest.NewServer`），默认值为以下 Google 生产地址：

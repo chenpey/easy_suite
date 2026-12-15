@@ -57,7 +57,8 @@ sudo mv gsync-darwin-arm64 /usr/local/bin/gsync
 # 一键安装默认使用 ~/.gsync；手动安装请替换为对应平台的配置目录
 GSYNC_HOME="${GSYNC_HOME:-$HOME/.gsync}"
 
-# 1. 放置 Google Cloud Console 下载的 OAuth 桌面应用凭据
+# 1. 可选：官方发布包已内置 OAuth 客户端凭据，可直接登录；
+#    如需使用自己的 Google Cloud Console 桌面应用凭据，则覆盖为对应 JSON
 cp ~/Downloads/client_secret_*.json "$GSYNC_HOME/credentials.json"
 
 # 2. 编辑配置文件中的 local_dir 与 remote_dir（手动安装可先执行 gsync init 生成）
@@ -184,13 +185,10 @@ make clean       # 清理 bin/ 与 dist/
 - `dist/gsync-linux-arm64`
 - `dist/gsync-windows-amd64.exe`
 
-如需在编译期内置 OAuth 客户端凭据：
+如需在编译期内置 OAuth 客户端凭据（`make build` 与 `make build-all` 均支持，通过环境变量传入）：
 
 ```sh
-CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-s -w -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientID=<id> \
-            -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientSecret=<secret>" \
-  -o bin/gsync ./cmd/gsync
+GSYNC_CLIENT_ID=<id> GSYNC_CLIENT_SECRET=<secret> make build
 ```
 
-推送 `gsync-v*` 标签后，GitHub Actions（`.github/workflows/release-gsync.yml`）会自动完成格式检查、测试、交叉编译，并发布 4 个平台产物、`install.sh`、`install.ps1` 与 `SHA256SUMS.txt`。
+推送 `gsync-v*` 标签后，GitHub Actions（`.github/workflows/release-gsync.yml`）会自动完成格式检查、测试、交叉编译，并发布 4 个平台产物、`install.sh`、`install.ps1` 与 `SHA256SUMS.txt`。仓库 Secrets 必须配置 `GSYNC_CLIENT_ID` 与 `GSYNC_CLIENT_SECRET`，否则发布构建会直接失败。
