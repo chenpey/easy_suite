@@ -1,0 +1,8 @@
+{
+  "title": "EasyGSync",
+  "order": 5,
+  "source": { "type": "text", "path": "VERSION" },
+  "targets": [
+    { "type": "version-file", "path": "VERSION" }
+  ]
+}

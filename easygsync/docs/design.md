@@ -7,7 +7,7 @@
 ## 1. 摘要、目标与非目标
 
 ### 1.1 一句话摘要
-`gsync` 是一款基于 Go 1.23+（Zero-CGO、单文件静态编译）的跨平台（macOS / Linux / Windows）Google Drive 单向只读本地备份工具，通过最小权限 `drive.file` OAuth2 + PKCE 鉴权、SQLite 事务状态机、可断点续传分片上传与端到端 MD5 校验、`archive`/`sync` 双策略以及软删除熔断防线，保证本地数据绝对只读、云端数据可恢复且崩溃后状态一致。
+`gsync` 是一款基于 Go 1.26+（Zero-CGO、单文件静态编译）的跨平台（macOS / Linux / Windows）Google Drive 单向只读本地备份工具，通过最小权限 `drive.file` OAuth2 + PKCE 鉴权、SQLite 事务状态机、可断点续传分片上传与端到端 MD5 校验、`archive`/`sync` 双策略以及软删除熔断防线，保证本地数据绝对只读、云端数据可恢复且崩溃后状态一致。
 
 ### 1.2 目标（Goals）
 1. **单向绝对只读本地**：引擎任何代码路径均不对 `local_dir` 执行写、改、重命名或删除操作，且所有配置/状态/锁/临时打包文件完全隔离在 OS 标准用户目录中。
@@ -17,7 +17,7 @@
 3. **高可靠传输与崩溃恢复**：基于 Google Drive `uploadType=resumable` 分片上传、`io.TeeReader` 实时流式 MD5、分片前 `(mtime, size)` 脏读检测与会话终止、`308` `Range` 偏移对齐、端到端 `(MD5, size)` 落盘校验、SQLite 事务提交，以及 `SIGINT`/`SIGTERM` 分片边界优雅退出与跨重启续传。
 4. **最小权限与分级凭证安全**：锁定 `https://www.googleapis.com/auth/drive.file` Scope；优先 OS Keyring，无桌面 Linux 自动降级为 Argon2id + AES-256-GCM 加密的 `token.enc`（`0600` 原子写）；支持 `logout` 远端吊销 + 本地清除。
 5. **调度与运维完备**：支持 `gsync run`（单次手动执行）、`gsync daemon`（经 `ServiceManager` 运行入口启动，支持时间窗含跨夜 + 周期调度 + `flock` 非阻塞防重入 + Windows SCM 握手）、`gsync status`（纯离线只读无锁状态观测）、`gsync service install/uninstall`（macOS `launchd` / Linux `systemd --user`；Windows 显式防护 `LocalSystem` 隔离并给出 `schtasks`/用户账户 SCM 替代路径）。
-6. **纯离线可测与三端零依赖构建**：所有外部 HTTP/Keyring/Clock/Browser/ServiceManager 均通过接口或参数注入，`go test ./...` 完全离线通过；`CGO_ENABLED=0` 交叉编译产齐 macOS/Linux/Windows 五个二进制产物。
+6. **纯离线可测与三端零依赖构建**：所有外部 HTTP/Keyring/Clock/Browser/ServiceManager 均通过接口或参数注入，`go test ./...` 完全离线通过；`CGO_ENABLED=0` 交叉编译产齐 macOS/Linux/Windows 四个二进制产物（darwin arm64、linux amd64、linux arm64、windows amd64）。
 
 ### 1.3 非目标（Non-Goals）
 1. **不做 `download` / 恢复命令**：灾难恢复通过 Google Drive 网页版手动下载解压，从物理层面杜绝反向覆盖本地数据的可能。
@@ -697,7 +697,7 @@ easy_suite/
 - **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录，与现有 `release-easymac.yml` 同级）：
   - 触发：`push.tags: ["gsync-v*"]` 与 `workflow_dispatch`
   - `defaults.run.working-directory: easygsync`
-  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（必须注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`，缺失时构建直接失败，避免发布无法登录的二进制）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
+  - 步骤：检出 → 安装 Go 1.26+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（必须注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`，缺失时构建直接失败，避免发布无法登录的二进制）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
 - **`easygsync/install.sh`**（随 Release 发布的一键安装器，POSIX sh）：
   - 平台探测：`Darwin` 仅 `arm64`（Intel 直接报错退出），`Linux` 支持 `amd64`/`arm64`；其他 OS 指向 Release 页面的 Windows 产物（Windows 改用 `install.ps1`）。
   - 下载 `gsync-<os>-<arch>` 与 `SHA256SUMS.txt`（默认 `releases/latest/download`，`GSYNC_VERSION` 可指定标签）→ 用 `sha256sum`/`shasum` 校验 → `install -m 0755` 到 `$GSYNC_HOME/bin/gsync`（默认 `~/.gsync`），macOS 去掉 `com.apple.quarantine`。
@@ -1111,7 +1111,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | **AC-17** | 重试退避、`Retry-After`、`401` 刷新与 `404/410` 重建 | `go test ./internal/drive -run TestRetryBackoffAndSessionRebuild` | 1) `429`/`503`/`408`/限流 `403` 按指数退避重试最多 5 次并尊重 `Retry-After`；非限流 `403`（`storageQuotaExceeded`）立即失败不重试；2) `401` 仅触发 1 次强制刷新后重试成功；3) 续传遇 `410 Gone` 且远端无匹配已完成文件时，自动删旧会话从 `offset=0` 重建上传成功 |
 | **AC-18** | OAuth2 PKCE `login`、`logout`、无浏览器降级与日志脱敏 | `go test ./internal/auth ./internal/logging ./internal/cli -run 'TestLoginPKCE\|TestLogoutRevoke\|TestLogRedaction'` | 1) `login` 校验 `code_challenge_method=S256`、`scope=drive.file`、错误 `state` 回 HTTP `400`；`BrowserOpener` 返回错误时 stdout 已打印 URL 且回环回调仍成功完成登录；2) `logout` 调用 `/revoke` 并清除 Keyring 与 `token.enc`；3) 全程经 `RedactingHandler` + `SanitizeURL` 脱敏后的日志输出不含 `access_token`/`refresh_token`/`client_secret`/`GSYNC_MASTER_KEY` 原文 |
 | **AC-19** | `init`、`status`（纯只读无锁零交互）、`service install/uninstall` | `go test ./internal/cli -run 'TestInit\|TestStatus\|TestServiceCommands'` | 1) `init` 首次写入可被当前 OS `config.Load` 通过的模板，二次执行拒绝覆盖退出码 `1`；2) `status` 纯只读不抢 `sync.lock`（即使 `sync.lock` 已被占用也不受阻塞或干扰并发 `run`）、不触发 TTY 密码提示，未登录输出 `not logged in`、未解锁 `token.enc` 输出 `locked`，均退出码 `0`；有历史记录时正确展示各 Job 统计；3) `service install/uninstall` 校验配置并准确委派给注入的 `ServiceManager`（含传入 `ServiceConfig`） |
-| **AC-20** | 仓库门禁、接口对齐、零耦合依赖与三端零 CGO 构建 | `gofmt -l .`、`go vet ./...`、`go build ./...`、`go test ./...`、`make build-all` | `gofmt -l .` 输出为空；`vet`/`build`/`test` 全部退出码 `0`（同时静态验证 `engine` 对注入的 `DriveAPI` 直接构造 `drive.NewPathResolver`，且 `internal/drive` 零导入 `internal/state`）；`dist/` 产齐 5 个目标二进制（darwin arm64/amd64、linux amd64/arm64、windows amd64.exe） |
+| **AC-20** | 仓库门禁、接口对齐、零耦合依赖与三端零 CGO 构建 | `gofmt -l .`、`go vet ./...`、`go build ./...`、`go test ./...`、`make build-all` | `gofmt -l .` 输出为空；`vet`/`build`/`test` 全部退出码 `0`（同时静态验证 `engine` 对注入的 `DriveAPI` 直接构造 `drive.NewPathResolver`，且 `internal/drive` 零导入 `internal/state`）；`dist/` 产齐 4 个目标二进制（darwin arm64、linux amd64/arm64、windows amd64.exe） |
 | **AC-21** | `RemoteFile.Size` JSON 字符串契约与 Fake Server 对齐 | `go test ./internal/drive -run TestRemoteFileJSONStringSize` | Fake Drive v3 所有文件响应均以 JSON 字符串返回 `size`（如 `"size": "8388608"`、0B 文件 `"size": "0"`、目录省略 `size`），`ListChildren`/`GetFile`/`UploadResumable`（`200 OK`）均正确反序列化；非法非字符串或损坏数字报错 |
 | **AC-22** | 三端 `init` 默认模板与 `remote_dir` `path.Clean` 归一化 | `go test ./internal/config -run 'TestDefaultTemplateLoadableAllOS\|TestRemoteDirPathClean'` | 1) `DefaultTemplateForOS("darwin")`/`"linux"`/`"windows"` 均通过严格 TOML 解析与对应 OS 绝对路径校验（Windows 模板使用 `'D:\data\stock_kline'` 等驱动器绝对路径，在 Windows 上被 `filepath.IsAbs` 判真），宿主 OS `DefaultTemplate()` 落盘后直接通过 `config.Load`；2) `remote_dir` 使用 `path.Clean` 归一化，拒绝 `..` 与 `\` 且不出现反斜杠污染 |
 | **AC-23** | `200 OK` 后崩溃且会话失效（`404/410`）归属校验幂等采纳与 `PATCH` 固定体 | `go test ./internal/drive ./internal/engine -run 'TestCrashAfter200SessionGoneConverges\|TestAdoptRejectsRenamedOrMovedFileID'` | 覆盖 5 条子路径：1) `archive` 末片 `200 OK` 后未清 `upload_sessions`/暂存包即崩溃，重启查 `session_uri` 返回 `410` → 经 `FindChildByName` + §5.2 `matchesExpectedRemote` 直接采纳、清 `upload_sessions` 与暂存包、云端零重复快照并正常执行 `keep_versions`；2) `sync` 新文件（`ExistingFileID==""`）同场景经 `FindChildByName` 采纳并提交 `sync_state`、零重传；3) `sync` 更新既有文件（`ExistingFileID!=""`）同场景经 `GetFile` + `matchesExpectedRemote` 采纳并提交 `sync_state`、零重传；4) 云端缺失或 MD5 不符时正常删会话从 `offset=0` 重建；5) `TestAdoptRejectsRenamedOrMovedFileID`：当 `GetFile` 返回云端已改名、已移出目标目录或目录类型时不满足 `matchesExpectedRemote` 归属条件 → **拒绝采纳、清零 `ExistingFileID` 并以 `POST` 在目标目录重建**，且断言所有 `PATCH` 建会话请求 Body 固定发送 `{"name":"<name>"}`（绝不发送 `{}`） |
@@ -1223,7 +1223,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 2. `go vet ./...`
 3. `go build ./...`
 4. `go test -count=1 ./...`（本机支持时加 `-race`）
-5. `make build-all`（验证 5 个 `CGO_ENABLED=0` 交叉编译产物全部成功生成）
+5. `make build-all`（验证 4 个 `CGO_ENABLED=0` 交叉编译产物全部成功生成）
 6. 内置 AST 守卫测试（随 `go test ./...` 自动运行）：
    - 验证 `internal/scanner` 不调用任何文件写/删 API；
    - 验证非测试代码中不存在向 `/drive/v3/files/` 发起 `http.MethodDelete` 的路径；

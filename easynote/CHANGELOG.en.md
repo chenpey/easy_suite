@@ -2,6 +2,10 @@
 
 Full release history. The latest release is summarized in the [README](README.md).
 
+## 1.7.2 (2026-12-15)
+
+- Remove the two unused Cloudflare setup screenshots under `docs/img/cloudflare/`, which were no longer referenced by any document or code. Features and deployment are unchanged.
+
 ## 1.7.1 (2026-12-11)
 
 - Read-only share expiry now offers five choices: 1 hour, 1 day, 1 week (default), 1 month and 1 year, shared by the create dialog and the share-management extension dropdown; extension still adds to the current expiry.

@@ -2,7 +2,7 @@
 
 `gsync` 是一款跨平台（macOS / Linux / Windows）的 Google Drive 单向安全备份工具。采用纯 Go（`CGO_ENABLED=0`）单文件分发，提供 `archive`（`.tar.zst` 滚动快照）与 `sync`（文件级增量上传）两种备份策略。
 
-本目录为独立 Go 模块 `github.com/chenpey/easy_suite/easygsync`，详细架构与契约见 [`docs/design.md`](docs/design.md) 与 [`spec.md`](spec.md)。
+本目录为独立 Go 模块 `github.com/chenpey/easy_suite/easygsync`，详细架构与契约见 [`docs/design.md`](docs/design.md) 与 [`spec.md`](spec.md)（均为 v1 冻结历史设计稿，当前行为以本 README 与代码为准）。
 
 ## 核心特性
 

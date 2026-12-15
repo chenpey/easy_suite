@@ -4,9 +4,3 @@
 # Operating system and local agent noise
 .DS_Store
 .pi/
-
-# Local sandbox write-probe artifact
-/.probe
-
-# Local package store used by ad-hoc tooling
-/.pnpm-store/

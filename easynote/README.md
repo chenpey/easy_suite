@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-当前版本：`1.7.1`
+当前版本：`1.7.2`
 
 面向个人与小团队的自托管 Markdown 笔记应用。前端使用 React 19 + TypeScript + Vite 构建为可安装 PWA；服务端运行在 Cloudflare Worker，统一提供 API、远程 MCP、OAuth 与静态资源；D1 保存账号与笔记，R2 保存私有图片与附件，Durable Object 广播变更信号，Cron 每小时清理过期数据。
 

@@ -1,5 +1,7 @@
 # `gsync` 技术规格说明书（Technical Specification v1.2）
 
+> 状态：v1 冻结技术规格（历史设计稿）；当前行为与运维以 [README](README.md) 和代码为准。
+
 **定位**：一款零业务耦合、单文件部署、跨平台（macOS / Debian & Ubuntu / Windows）的 Google Drive **单向安全备份工具**。
 **v1 核心原则**：**只读本地，只写云端**（本地仅做只读扫描与上传，灾难恢复直接通过 Google Drive 网页版下载解压，保障本地数据安全）。
 
