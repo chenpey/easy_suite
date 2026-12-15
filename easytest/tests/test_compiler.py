@@ -60,6 +60,19 @@ def _minimal_workbook(path: Path, *, formula: bool = False) -> None:
     workbook.save(path)
 
 
+def test_compiled_checksum_survives_version_sync(tmp_path: Path) -> None:
+    source = tmp_path / "cases.xlsx"
+    _minimal_workbook(source)
+    output = compile_workbook(source)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    baseline = document["compiled_sha256"]
+
+    # scripts/version.mjs rewrites compiler_version when releasing; the checksum
+    # covers generated case content, so a version sync keeps compile --check green.
+    document["compiler_version"] = "9.9.9"
+    assert compiled_document_sha256(document) == baseline
+
+
 def test_compile_workbook_is_deterministic(tmp_path: Path) -> None:
     source = tmp_path / "cases.xlsx"
     _minimal_workbook(source)

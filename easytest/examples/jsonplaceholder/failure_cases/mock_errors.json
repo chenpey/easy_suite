@@ -65,7 +65,7 @@
       }
     }
   ],
-  "compiled_sha256": "3beff5dbceb40cc60be2aadb8fd09e6de3c9d1d015b24e7465ed1f11cf46f583",
+  "compiled_sha256": "a9b84a0fef4bed29a3ece45a4da8993b51ee882f10347bd12e3bdc661cebf256",
   "compiler_version": "0.4.2",
   "schema_version": 1,
   "source": "mock_errors.xlsx",

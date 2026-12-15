@@ -37,7 +37,7 @@
       }
     }
   ],
-  "compiled_sha256": "2fdf8ef965136cc90589c550c6fc669460eabdb8cc2ac967135a921d3e9c240b",
+  "compiled_sha256": "6fc04811e0eac696fec47e3a28eb6297548ff18a999042d86aade3793dbe772d",
   "compiler_version": "0.4.2",
   "schema_version": 1,
   "source": "limit_service.xlsx",

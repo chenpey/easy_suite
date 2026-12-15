@@ -35,11 +35,11 @@ _DATA_FIELD_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def compiled_document_sha256(document: dict[str, Any]) -> str:
-    """Hash generated content while excluding the checksum field itself."""
+    """Hash generated content, ignoring the checksum and compiler version."""
     payload = {
         key: value
         for key, value in document.items()
-        if key != "compiled_sha256"
+        if key not in {"compiled_sha256", "compiler_version"}
     }
     content = json.dumps(
         payload,
