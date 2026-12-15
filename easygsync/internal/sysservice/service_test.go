@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -560,5 +561,50 @@ func TestServiceProgramRecoversPanic(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "level=ERROR") || !strings.Contains(stderr.String(), "panicked") {
 		t.Fatalf("stderr %q does not log the panic at ERROR", stderr.String())
+	}
+}
+
+// TestKardianosManagerSetLoggerRoutesServicePanic covers AC-L8 item 4: the
+// logger injected through SetLogger receives the managed panic record instead
+// of the default stderr logger.
+func TestKardianosManagerSetLoggerRoutesServicePanic(t *testing.T) {
+	manager, _, _, stderr := newManagedManager("darwin")
+	logs := &bytes.Buffer{}
+	manager.SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	result := make(chan error, 1)
+	go func() {
+		result <- manager.RunInteractiveOrService(context.Background(),
+			func(stopCtx, forceCtx context.Context) error {
+				panic("nil pointer in the uploader")
+			})
+	}()
+
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "panicked") {
+			t.Fatalf("RunInteractiveOrService error = %v, want a panic-derived error", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunInteractiveOrService hung after the run function panicked")
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "panicked") {
+		t.Fatalf("injected logger output %q does not log the panic at ERROR", logs.String())
+	}
+	if strings.Contains(stderr.String(), "panicked") {
+		t.Fatalf("panic still reached the default stderr logger: %q", stderr.String())
+	}
+}
+
+// TestKardianosManagerSetLoggerIgnoresNil pins the nil-safety contract.
+func TestKardianosManagerSetLoggerIgnoresNil(t *testing.T) {
+	var nilManager *KardianosManager
+	nilManager.SetLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+
+	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
+	before := manager.logger
+	manager.SetLogger(nil)
+	if manager.logger != before {
+		t.Fatal("SetLogger(nil) replaced the default logger")
 	}
 }

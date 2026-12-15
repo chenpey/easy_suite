@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, and table-driven API testing. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -57,6 +57,16 @@ An Excel-driven Python testing framework for APIs and business workflows that co
 
 See [EasyTest README](easytest/README.md) for details.
 
+### [EasyGSync](easygsync/)
+
+A cross-platform (macOS / Linux / Windows) single-binary, one-way read-only Google Drive backup tool supporting archive snapshots and incremental file sync.
+
+- **Key Capabilities**: Multi-threaded `.tar.zst` archive snapshots with rolling retention (`archive`), file-level incremental sync (`sync`), trash-based soft delete with dual-threshold circuit breaker, resumable chunked uploads with streaming MD5 verification, OAuth 2.0 (`drive.file` + PKCE) with OS keyring / encrypted file storage, scheduled time-window daemon, and redacted rotating logs.
+- **Tech Stack**: Go 1.26+ (`CGO_ENABLED=0` static single binary), SQLite, Zstandard.
+- **Install & Run**: Install via one-line installers (`install.sh` for macOS/Linux, `install.ps1` for Windows), or build locally with `make build`.
+
+See [EasyGSync README](easygsync/README.md) for details.
+
 ## Requirements
 
 Run project commands inside each project directory:
@@ -64,6 +74,7 @@ Run project commands inside each project directory:
 - **EasyDrop / EasyNote**: Node.js 22+
 - **EasyMac**: macOS 13+ (unzip the release package, run the one-time authorization command from `首次使用.txt` in Terminal, then double-click `EasyMac.app` directly)
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
+- **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
 
 ## Version Management
 

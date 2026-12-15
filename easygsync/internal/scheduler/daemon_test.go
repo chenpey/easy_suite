@@ -47,7 +47,14 @@ func (r *fakeRunner) Run(stopCtx, forceCtx context.Context, opts engine.RunOptio
 	if err != nil {
 		return nil, err
 	}
-	return &engine.RunSummary{}, nil
+	// Return one job so a regression that reintroduces the per-job summary log
+	// in the scheduler is caught by TestSchedulerWindowsAndStop.
+	return &engine.RunSummary{Jobs: []engine.JobSummary{{
+		JobName:       "docs",
+		Strategy:      "sync",
+		Status:        "success",
+		FilesUploaded: 1,
+	}}}, nil
 }
 
 func (r *fakeRunner) callCount() int {
@@ -277,6 +284,21 @@ func TestSchedulerWindowsAndStop(t *testing.T) {
 		if daemon.locker.unlockCount() != 2 {
 			t.Fatalf("lock releases = %d, want 2", daemon.locker.unlockCount())
 		}
+		logs := daemon.logs.String()
+		for _, want := range []string{
+			daemonStartedLog, "interval_minutes=30", "allowed_windows=1", "dry_run=false",
+			`msg="` + daemonStoppedLog + `"`,
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("daemon logs are missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, "scheduler: job finished") {
+			t.Fatalf("daemon still emits the duplicate per-job summary log:\n%s", logs)
+		}
+		if strings.Contains(logs, daemonStoppedWithErrorLog) {
+			t.Fatalf("clean stop logged an error:\n%s", logs)
+		}
 	})
 
 	t.Run("overnight window", func(t *testing.T) {
@@ -346,6 +368,19 @@ func TestSchedulerWindowsAndStop(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("Run kept running after the credential expired")
 		}
+		logs := daemon.logs.String()
+		for _, want := range []string{
+			`msg="` + daemonStartedLog + `"`,
+			`msg="` + daemonStoppedWithErrorLog + `"`,
+			"level=ERROR", "error=", "401",
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("credential-expiry logs are missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, `msg="`+daemonStoppedLog+`"`) {
+			t.Fatalf("abnormal stop also logged a clean stop:\n%s", logs)
+		}
 	})
 }
 
@@ -385,8 +420,11 @@ func TestReentrantLockSkip(t *testing.T) {
 // Log fragments the scheduler must emit; tests wait for them to synchronise with
 // the daemon goroutine instead of sleeping.
 const (
-	outOfWindowLog = "outside the allowed windows"
-	busyLockLog    = "previous sync still running, skipping tick"
+	outOfWindowLog            = "outside the allowed windows"
+	busyLockLog               = "previous sync still running, skipping tick"
+	daemonStartedLog          = "scheduler: daemon started"
+	daemonStoppedLog          = "scheduler: daemon stopped"
+	daemonStoppedWithErrorLog = "scheduler: daemon stopped with error"
 )
 
 // waitFor polls condition until it holds or the test times out.
@@ -464,6 +502,9 @@ func TestDaemonRecoversPanic(t *testing.T) {
 	logs := daemon.logs.String()
 	if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, "panicked") {
 		t.Fatalf("the panic was not logged at ERROR:\n%s", logs)
+	}
+	if !strings.Contains(logs, `msg="`+daemonStoppedWithErrorLog+`"`) {
+		t.Fatalf("panic exit did not log daemon stopped with error:\n%s", logs)
 	}
 	if got := daemon.locker.unlockCount(); got != 1 {
 		t.Fatalf("sync lock releases = %d, want 1 (the panic must not leak the lock)", got)

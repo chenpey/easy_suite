@@ -24,6 +24,7 @@ func TestStatusNotLoggedIn(t *testing.T) {
 		"credentials: not logged in",
 		h.app.Dirs.ConfigFile(),
 		h.app.Dirs.DataDir,
+		"log file:    " + h.app.Dirs.LogFile(),
 		h.app.Dirs.LockFile(),
 		"no config.toml yet",
 	} {
@@ -33,6 +34,9 @@ func TestStatusNotLoggedIn(t *testing.T) {
 	}
 	if _, err := os.Stat(h.app.Dirs.LockFile()); !os.IsNotExist(err) {
 		t.Fatalf("status created or touched sync.lock (stat err = %v)", err)
+	}
+	if _, err := os.Stat(h.app.Dirs.LogDir()); !os.IsNotExist(err) {
+		t.Fatalf("status created the logs directory (stat err = %v)", err)
 	}
 }
 
@@ -141,6 +145,15 @@ func TestStatusInvalidConfig(t *testing.T) {
 	}
 	if !strings.Contains(h.stdout.String(), "credentials: not logged in") {
 		t.Fatalf("status stdout %q does not report the login state before failing", h.stdout)
+	}
+	if !strings.Contains(h.stdout.String(), "log file:    "+h.app.Dirs.LogFile()) {
+		t.Fatalf("status stdout %q does not print the log file path", h.stdout)
+	}
+	if _, err := os.Stat(h.app.Dirs.LogDir()); !os.IsNotExist(err) {
+		t.Fatalf("a failing status created the logs directory (stat err = %v)", err)
+	}
+	if strings.Contains(h.logs.String(), "cli: command failed") {
+		t.Fatalf("a failing status was routed to the command-failure logger: %s", h.logs)
 	}
 }
 

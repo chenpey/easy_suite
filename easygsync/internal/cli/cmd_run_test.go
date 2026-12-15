@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,27 @@ import (
 	"github.com/chenpey/easy_suite/easygsync/internal/lock"
 	"github.com/chenpey/easy_suite/easygsync/internal/state"
 )
+
+// assertCommandFailureLogged covers AC-L8 item 1: a failed non-status command
+// records cli: command failed with command, exit_code and error.
+func assertCommandFailureLogged(t *testing.T, h *cliHarness, command string, exitCode int, errorFragment string) {
+	t.Helper()
+	logs := h.logs.String()
+	for _, want := range []string{
+		`msg="cli: command failed"`,
+		"level=ERROR",
+		`command="` + command + `"`,
+		"exit_code=" + strconv.Itoa(exitCode),
+		"error=",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs are missing %q:\n%s", want, logs)
+		}
+	}
+	if !strings.Contains(logs, errorFragment) {
+		t.Fatalf("logs do not carry the failure reason %q:\n%s", errorFragment, logs)
+	}
+}
 
 // prepareRunFixture writes credentials, a keyring token, one local file and the
 // config.toml described by opts.
@@ -141,6 +163,7 @@ func TestReentrantLockSkip(t *testing.T) {
 	if !strings.Contains(h.stderr.String(), "another gsync process holds") {
 		t.Fatalf("run stderr %q does not explain the lock conflict", h.stderr)
 	}
+	assertCommandFailureLogged(t, h, "gsync run", exitLockBusy, "another gsync process holds")
 }
 
 // TestLockConflictPrecedesConfigValidation covers the documented run order: the
@@ -187,6 +210,7 @@ func TestRunCircuitBreakerExitCode(t *testing.T) {
 	if !strings.Contains(h.stderr.String(), "circuit breaker") {
 		t.Fatalf("run stderr %q does not report the circuit breaker", h.stderr)
 	}
+	assertCommandFailureLogged(t, h, "gsync run", exitCircuitBreaker, "circuit breaker")
 	stats := jobStats(t, h.app.Dirs.StateDBFile(), "docs")
 	if stats.LastRun == nil || stats.LastRun.Status != "aborted_circuit_breaker" {
 		t.Fatalf("last job run = %+v, want status aborted_circuit_breaker", stats.LastRun)
@@ -206,6 +230,7 @@ func TestRunConfigErrorsExitCode(t *testing.T) {
 		if got := h.drive.requestCount(); got != 0 {
 			t.Fatalf("an invalid config issued %d cloud request(s), want 0", got)
 		}
+		assertCommandFailureLogged(t, h, "gsync run", exitConfig, "invalid configuration")
 	})
 
 	t.Run("local_dir contains the gsync data directory", func(t *testing.T) {
@@ -285,6 +310,7 @@ func TestRunCredentialErrorsExitCode(t *testing.T) {
 		if got := h.drive.requestCount(); got != 0 {
 			t.Fatalf("a missing credential issued %d cloud request(s), want 0", got)
 		}
+		assertCommandFailureLogged(t, h, "gsync run", exitAuth, "not logged in")
 	})
 
 	t.Run("locked token.enc", func(t *testing.T) {

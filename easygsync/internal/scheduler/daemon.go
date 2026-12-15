@@ -79,7 +79,7 @@ func NewDaemon(cfg *config.Config, runner Runner, locker lock.Locker, clock func
 // failing job never stops the daemon; only a cancelled stopCtx (a clean
 // shutdown) and an expired credential (engine.IsAuthExpired, reported unchanged so
 // the CLI can map it to exit code 4) end the loop.
-func (d *Daemon) Run(stopCtx, forceCtx context.Context, cliDryRun bool) error {
+func (d *Daemon) Run(stopCtx, forceCtx context.Context, cliDryRun bool) (err error) {
 	if d.cfg == nil {
 		return errors.New("scheduler: daemon requires a configuration")
 	}
@@ -89,6 +89,18 @@ func (d *Daemon) Run(stopCtx, forceCtx context.Context, cliDryRun bool) error {
 	if err := d.cfg.Validate(); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
 	}
+
+	d.logger.Info("scheduler: daemon started",
+		"interval_minutes", d.cfg.Schedule.IntervalMinutes,
+		"allowed_windows", len(d.cfg.Schedule.AllowedWindows),
+		"dry_run", cliDryRun || d.cfg.Security.DryRun)
+	defer func() {
+		if err == nil {
+			d.logger.Info("scheduler: daemon stopped")
+			return
+		}
+		d.logger.Error("scheduler: daemon stopped with error", "error", err)
+	}()
 
 	if err := d.safeTick(stopCtx, forceCtx, cliDryRun); err != nil {
 		return err
@@ -162,8 +174,7 @@ func (d *Daemon) tick(stopCtx, forceCtx context.Context, cliDryRun bool) error {
 		}()
 	}
 
-	summary, runErr := d.runner.Run(stopCtx, forceCtx, engine.RunOptions{DryRun: cliDryRun})
-	d.logSummary(summary)
+	_, runErr := d.runner.Run(stopCtx, forceCtx, engine.RunOptions{DryRun: cliDryRun})
 	if runErr == nil {
 		return nil
 	}
@@ -177,31 +188,4 @@ func (d *Daemon) tick(stopCtx, forceCtx context.Context, cliDryRun bool) error {
 	}
 	d.logger.Error("scheduler: backup cycle failed, waiting for the next tick", "error", runErr)
 	return nil
-}
-
-// logSummary reports the outcome of the cycle per job.
-func (d *Daemon) logSummary(summary *engine.RunSummary) {
-	if summary == nil {
-		return
-	}
-	for _, job := range summary.Jobs {
-		attrs := []any{
-			"job", job.JobName,
-			"strategy", job.Strategy,
-			"status", job.Status,
-			"uploaded", job.FilesUploaded,
-			"skipped", job.FilesSkipped,
-			"trashed", job.FilesTrashed,
-			"bytes", job.BytesUploaded,
-		}
-		if job.ArtifactName != "" {
-			attrs = append(attrs, "artifact", job.ArtifactName)
-		}
-		if job.Err != nil {
-			attrs = append(attrs, "error", job.Err)
-			d.logger.Error("scheduler: job finished with an error", attrs...)
-			continue
-		}
-		d.logger.Info("scheduler: job finished", attrs...)
-	}
 }

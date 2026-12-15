@@ -179,6 +179,8 @@ func TestDirsAccessors(t *testing.T) {
 		"lock file":        {dirs.LockFile(), filepath.Join("/data", "sync.lock")},
 		"token file":       {dirs.TokenFile(), filepath.Join("/data", "token.enc")},
 		"staging dir":      {dirs.StagingDir(), filepath.Join("/data", "tmp")},
+		"log dir":          {dirs.LogDir(), filepath.Join("/data", "logs")},
+		"log file":         {dirs.LogFile(), filepath.Join("/data", "logs", "gsync.log")},
 	}
 	for name, test := range tests {
 		if test.got != test.want {

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单和表格驱动测试框架。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架和 Google Drive 单向备份工具。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -57,6 +57,16 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 详细说明见 [EasyTest README](easytest/README.md)。
 
+### [EasyGSync](easygsync/)
+
+跨平台（macOS / Linux / Windows）单文件 Google Drive 单向只读备份工具，支持快照归档与文件级增量同步。
+
+- **核心能力**：`archive` 多线程 `.tar.zst` 打包快照与滚动保留、`sync` 文件级增量镜像、回收站软删除与双阈值熔断保护、Resumable 分片断点续传与流式 MD5 校验、OAuth 2.0（`drive.file` + PKCE）与系统钥匙串/加密文件凭证存储、时间窗守护调度及自动脱敏轮转日志。
+- **技术栈**：Go 1.26+（`CGO_ENABLED=0` 零依赖单文件）、SQLite、Zstandard。
+- **安装与运行**：提供 macOS/Linux（`install.sh`）与 Windows（`install.ps1`）一键安装脚本，或通过 `make build` 本地编译。
+
+详细说明见 [EasyGSync README](easygsync/README.md)。
+
 ## 运行环境
 
 各项目命令在对应项目目录内执行：
@@ -64,6 +74,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 - **EasyDrop / EasyNote**：Node.js 22+
 - **EasyMac**：macOS 13+（解压发布包后按 `首次使用.txt` 在终端完成首次授权，之后直接双击 `EasyMac.app`）
 - **EasyTest**：Python 3.12 / 3.13，推荐使用 `uv`
+- **EasyGSync**：支持直接下载预编译单文件运行，源码构建需要 Go 1.26+
 
 ## 版本管理
 

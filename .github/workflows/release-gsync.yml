@@ -69,10 +69,18 @@ jobs:
 
           test "$(find dist -maxdepth 1 -name 'gsync-*' -type f | wc -l | tr -d ' ')" = "4"
 
-          # The installer ships with the release so the one-liner can fetch it
-          # from .../releases/latest/download/install.sh.
+          # The installers ship with the release so the one-liners can fetch
+          # them from .../releases/latest/download/install.sh and install.ps1.
           sh -n install.sh
           install -m 0755 install.sh dist/install.sh
+          # Syntax-check the PowerShell installer (pwsh is preinstalled on the
+          # ubuntu runner) so a parse error never reaches a release.
+          pwsh -NoProfile -Command '
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile("install.ps1", [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          '
+          install -m 0644 install.ps1 dist/install.ps1
           (cd dist && sha256sum gsync-* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 

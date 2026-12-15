@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -272,6 +273,162 @@ func TestRunJobSelection(t *testing.T) {
 	if _, found := harness.drive.findPath("/disabled"); found {
 		t.Fatal("a disabled job ran and created /disabled")
 	}
+}
+
+// setSteppingClock makes the harness clock advance one second per call so the
+// lifecycle log carries a non-zero duration.
+func setSteppingClock(harness *testHarness) {
+	base := harness.clock
+	calls := 0
+	harness.engine.clock = func() time.Time {
+		calls++
+		return base.Add(time.Duration(calls-1) * time.Second)
+	}
+}
+
+// assertLifecycleLog checks that one job emitted a started line and exactly one
+// terminal line, in that order, with the requested level and message.
+func assertLifecycleLog(t *testing.T, logs, terminalLevel, terminalMsg string) string {
+	t.Helper()
+	started := `msg="engine: job started"`
+	terminal := `msg="` + terminalMsg + `"`
+	if !strings.Contains(logs, started) {
+		t.Fatalf("logs do not contain %s:\n%s", started, logs)
+	}
+	if !strings.Contains(logs, terminal) {
+		t.Fatalf("logs do not contain %s:\n%s", terminal, logs)
+	}
+	if !strings.Contains(logs, "level="+terminalLevel) {
+		t.Fatalf("logs do not record level=%s:\n%s", terminalLevel, logs)
+	}
+	if strings.Index(logs, started) > strings.Index(logs, terminal) {
+		t.Fatalf("job started was logged after %s:\n%s", terminalMsg, logs)
+	}
+	if got := strings.Count(logs, terminal); got != 1 {
+		t.Fatalf("terminal log %s appears %d times, want 1:\n%s", terminalMsg, got, logs)
+	}
+	return terminal
+}
+
+// TestRunJobLifecycleLogs covers AC-L8 item 2: every job records started and
+// one terminal line (finished / interrupted / finished with error) carrying the
+// counters, duration and, on failure, the error.
+func TestRunJobLifecycleLogs(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		localDir := t.TempDir()
+		writeTestFile(t, localDir, "a.txt", "alpha")
+		harness := newHarness(t, syncJob("docs", localDir, "/docs", false))
+		setSteppingClock(harness)
+
+		if _, err := harness.run(RunOptions{}); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		logs := harness.logs.String()
+		assertLifecycleLog(t, logs, "INFO", "engine: job finished")
+		for _, want := range []string{
+			"job=docs", "strategy=sync", "remote_dir=/docs", "dry_run=false",
+			"status=success", "uploaded=1", "skipped=0", "trashed=0", "bytes=5",
+			"duration=1s",
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("success logs are missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, "job interrupted") || strings.Contains(logs, "job finished with error") {
+			t.Fatalf("success logs contain a failure terminal line:\n%s", logs)
+		}
+	})
+
+	t.Run("dry run", func(t *testing.T) {
+		localDir := t.TempDir()
+		writeTestFile(t, localDir, "a.txt", "alpha")
+		harness := newHarness(t, syncJob("docs", localDir, "/docs", false))
+		setSteppingClock(harness)
+
+		if _, err := harness.run(RunOptions{DryRun: true}); err != nil {
+			t.Fatalf("dry run: %v", err)
+		}
+		logs := harness.logs.String()
+		assertLifecycleLog(t, logs, "INFO", "engine: job finished")
+		for _, want := range []string{"dry_run=true", "status=dry_run", "uploaded=0", "duration=1s"} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("dry-run logs are missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, `remote_dir=/docs`) == false {
+			t.Fatalf("dry-run logs are missing remote_dir:\n%s", logs)
+		}
+	})
+
+	t.Run("interrupted", func(t *testing.T) {
+		localDir := t.TempDir()
+		writeTestFile(t, localDir, "big.dat", strings.Repeat("gsync-", 2048))
+		harness := newHarness(t, archiveJob("snapshots", localDir, "/backups", intPtr(14)))
+		setSteppingClock(harness)
+		harness.drive.interruptNextUpload = true
+
+		summary, err := harness.run(RunOptions{})
+		if err == nil {
+			t.Fatal("interrupted run returned no error")
+		}
+		if summary.Jobs[0].Status != statusInterrupted {
+			t.Fatalf("summary status = %q, want %q", summary.Jobs[0].Status, statusInterrupted)
+		}
+		logs := harness.logs.String()
+		assertLifecycleLog(t, logs, "WARN", "engine: job interrupted")
+		for _, want := range []string{
+			"job=snapshots", "strategy=archive", "status=interrupted",
+			"duration=2s", "error=", "interrupted",
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("interrupted logs are missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, `msg="engine: job finished"`) {
+			t.Fatalf("interrupted run also logged a success terminal line:\n%s", logs)
+		}
+	})
+
+	t.Run("missing local_dir", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "not-mounted")
+		harness := newHarness(t, syncJob("docs", missing, "/docs", false))
+		setSteppingClock(harness)
+
+		if _, err := harness.run(RunOptions{}); err == nil {
+			t.Fatal("run with a missing local_dir returned no error")
+		}
+		logs := harness.logs.String()
+		assertLifecycleLog(t, logs, "ERROR", "engine: job finished with error")
+		for _, want := range []string{"status=failed", "duration=1s", "error=", "local_dir"} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("failure logs are missing %q:\n%s", want, logs)
+			}
+		}
+	})
+
+	t.Run("circuit breaker", func(t *testing.T) {
+		localDir := t.TempDir()
+		writeTestFile(t, localDir, "keep.txt", "keep")
+		harness := newHarness(t, syncJob("docs", localDir, "/docs", true))
+		harness.cfg.Security.MaxDeleteCount = 1
+		harness.cfg.Security.MaxDeleteRatio = 1.0
+		setSteppingClock(harness)
+		docsID := harness.drive.ensurePath(t, "/docs")
+		harness.drive.addFile(t, docsID, "keep.txt", "keep")
+		harness.drive.addFile(t, docsID, "extra-1.txt", "x")
+		harness.drive.addFile(t, docsID, "extra-2.txt", "y")
+
+		if _, err := harness.run(RunOptions{}); !errors.Is(err, ErrCircuitBreakerTripped) {
+			t.Fatalf("run error = %v, want ErrCircuitBreakerTripped", err)
+		}
+		logs := harness.logs.String()
+		assertLifecycleLog(t, logs, "ERROR", "engine: job finished with error")
+		for _, want := range []string{"status=aborted_circuit_breaker", "error=", "circuit breaker"} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("circuit-breaker logs are missing %q:\n%s", want, logs)
+			}
+		}
+	})
 }
 
 // seedPendingSession records an unfinished resumable session so a test can prove

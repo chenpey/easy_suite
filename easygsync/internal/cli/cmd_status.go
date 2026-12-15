@@ -36,7 +36,9 @@ func (a *App) printStatus(cmdCtx context.Context) error {
 	// Status() reads the keyring and checks for token.enc; it never calls the
 	// passphrase provider, so it cannot block on a terminal.
 	fmt.Fprintf(out, "version:     %s\n", version)
-	info := cred.NewManager(a.keyring(), dirs.TokenFile(), a.passphrase(), a.logger()).Status()
+	// A nil logger keeps status off the persistent log sink: a failing status
+	// must not create <DataDir>/logs (zero side effects).
+	info := cred.NewManager(a.keyring(), dirs.TokenFile(), a.passphrase(), nil).Status()
 	switch {
 	case info.LoggedIn && info.Locked:
 		fmt.Fprintln(out, "credentials: locked (token.enc needs GSYNC_MASTER_KEY)")
@@ -47,6 +49,7 @@ func (a *App) printStatus(cmdCtx context.Context) error {
 	}
 	fmt.Fprintf(out, "config:      %s\n", dirs.ConfigFile())
 	fmt.Fprintf(out, "data:        %s\n", dirs.DataDir)
+	fmt.Fprintf(out, "log file:    %s\n", dirs.LogFile())
 	fmt.Fprintf(out, "lock file:   %s (status does not probe or take it)\n", dirs.LockFile())
 
 	cfg, err := config.Load(dirs.ConfigFile())
@@ -75,7 +78,7 @@ func (a *App) printStatus(cmdCtx context.Context) error {
 		}
 		defer func() {
 			if cerr := store.Close(); cerr != nil {
-				a.logger().Warn("cli: close state.db failed", "path", statePath, "error", cerr)
+				fmt.Fprintf(a.stderr(), "gsync: warning: close state.db %s: %v\n", statePath, cerr)
 			}
 		}()
 	case errors.Is(statErr, os.ErrNotExist):

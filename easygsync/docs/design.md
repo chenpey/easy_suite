@@ -59,7 +59,7 @@
 | `modernc.org/sqlite` | 纯 Go Zero-CGO SQLite 驱动（仅由 `internal/state` 注册 `_ "modernc.org/sqlite"`） |
 | `github.com/zalando/go-keyring` | 跨平台系统钥匙串读写（仅由 `internal/cred` 封装在 `Keyring` 接口之后） |
 | `github.com/klauspost/compress` | 使用子包 `github.com/klauspost/compress/zstd` 提供纯 Go 多线程 Zstandard 压缩（仅由 `internal/archiver` 导入） |
-| `github.com/gofrs/flock` | 跨平台非阻塞排他文件锁 `sync.lock`（仅由 `internal/lock` 封装） |
+| `github.com/gofrs/flock` | 跨平台排他文件锁：业务防重入锁 `sync.lock`（由 `internal/lock` 封装）与日志轮转锁 `gsync.log.lock`（由 `internal/logging` 封装，`TryLockContext` 200ms 超时降级不阻塞备份） |
 | `github.com/kardianos/service` | 注册/卸载 `launchd` / `systemd` 与提供交互/系统服务运行入口含 Windows SCM 握手（仅由 `internal/sysservice` 封装在 `ServiceManager` 接口之后） |
 
 ### 2.3 新增直接必需依赖（单列理由）
@@ -119,7 +119,7 @@ easy_suite/
 ### 3.3 各包文件与主要导出符号清单（Go 签名契约）
 
 #### `cmd/gsync`
-- **`cmd/gsync/main.go`**：极薄入口，装配默认生产依赖（`cli.NewDefaultApp()`），执行 `app.Execute(context.Background(), os.Args[1:])` 并按返回退出码调用 `os.Exit`。
+- **`cmd/gsync/main.go`**：极薄入口，装配默认生产依赖（`cli.NewDefaultApp()`），执行 `app.Execute(context.Background(), os.Args[1:])`，在 `os.Exit` 前显式调用 `app.Close()` 释放日志写入器等资源，再按返回退出码退出。
 
 #### `internal/paths`（跨平台目录解析）
 - **`paths.go`**：
@@ -141,6 +141,8 @@ easy_suite/
   func (d Dirs) LockFile() string        // <DataDir>/sync.lock
   func (d Dirs) TokenFile() string       // <DataDir>/token.enc
   func (d Dirs) StagingDir() string      // <DataDir>/tmp
+  func (d Dirs) LogDir() string          // <DataDir>/logs
+  func (d Dirs) LogFile() string         // <DataDir>/logs/gsync.log
   ```
 
 #### `internal/logging`（结构化日志与凭证脱敏）
@@ -151,6 +153,27 @@ easy_suite/
   func NewLogger(w io.Writer, level slog.Level) *slog.Logger
   func ParseLevel(s string) slog.Level
   func SanitizeURL(raw string) string // 擦除 code/token/access_token/refresh_token/upload_id 查询参数
+  ```
+- **`rotate.go`**：
+  ```go
+  const (
+      DefaultMaxBytes   int64 = 5 * 1024 * 1024 // 单文件 5 MiB
+      DefaultMaxBackups       = 3               // gsync.log.1 .. gsync.log.3
+  )
+  // 惰性打开（首次 Write 才触碰 <DataDir>/logs）；0700 目录 / 0600 文件与锁；
+  // Lstat 拦截符号链接与非普通文件；gofrs/flock 负责跨进程轮转（200ms 超时降级）；
+  // 每次 Write 后立即关闭句柄；maxBytes<=0 回退默认，maxBackups<0 钳位 0。
+  type RotatingFileWriter struct { /* mu, path, maxBytes, maxBackups, closed */ }
+  func NewRotatingFileWriter(path string, maxBytes int64, maxBackups int) *RotatingFileWriter
+  func (w *RotatingFileWriter) Path() string
+  func (w *RotatingFileWriter) Write(p []byte) (int, error)
+  func (w *RotatingFileWriter) Close() error
+
+  // 双路独立容错：任一 writer 失败不阻止另一路写入，也永不向 slog 返回错误；
+  // 文件失败时向 console 仅告警一次，恢复可写后重置告警状态。
+  type MultiSink struct { /* mu, console, file, filePath, fileWarned */ }
+  func NewMultiSink(console, file io.Writer, filePath string) *MultiSink
+  func (s *MultiSink) Write(p []byte) (int, error)
   ```
 
 #### `internal/config`（TOML 配置加载与校验）
@@ -643,15 +666,17 @@ easy_suite/
       // - 系统服务会话（含 Windows SCM / launchd / systemd）：经 kardianos/service 完成 SCM SERVICE_RUNNING 握手，并在 Stop 回调中取消 stopCtx（30s 后取消 forceCtx）等待当前在途请求与分片优雅收尾
       RunInteractiveOrService(rootCtx context.Context, runFunc func(stopCtx, forceCtx context.Context) error) error
   }
-  type KardianosManager struct { /* GOOS, stdout, stderr */ }
+  type KardianosManager struct { /* GOOS, stdout, stderr, logger */ }
   func NewKardianosManager(goos string, stdout, stderr io.Writer) *KardianosManager
+  // SetLogger 覆盖服务托管模式下 daemon panic 诊断日志的目标；nil receiver/logger 忽略
+  func (m *KardianosManager) SetLogger(logger *slog.Logger)
   func (m *KardianosManager) Install(cfg ServiceConfig) error
   func (m *KardianosManager) Uninstall() error
   func (m *KardianosManager) RunInteractiveOrService(rootCtx context.Context, runFunc func(stopCtx, forceCtx context.Context) error) error
   ```
 
 #### `internal/cli`（Cobra CLI 装配）
-- **`app.go`**：`App` 依赖注入容器（`Dirs`, `Stdout`, `Stderr`, `Stdin`, `Logger`, `Keyring`, `Passphrase`, `HTTPClient`, `Endpoints`, `APIBaseURL`, `UploadBaseURL`, `BrowserOpener`, `ServiceMgr`, `Clock`）、`NewRootCmd(app *App) *cobra.Command`、`Execute(...) int` 与错误到退出码映射。
+- **`app.go`**：`App` 依赖注入容器（`Dirs`, `Stdout`, `Stderr`, `Stdin`, `Logger`, `Keyring`, `Passphrase`, `HTTPClient`, `Endpoints`, `APIBaseURL`, `UploadBaseURL`, `BrowserOpener`, `ServiceMgr`, `Clock`、未导出 `logCloser`）、`NewRootCmd(app *App) *cobra.Command`、`Execute(...) int` 与错误到退出码映射；`NewDefaultApp()` 以 `MultiSink` 装配带 `pid` 的持久化日志并把 `RotatingFileWriter` 交给 `Close()`（幂等、nil 安全）；`Execute` 对非 `status` 命令失败记录 `cli: command failed`（`command`/`exit_code`/`error`），`status` 路径保持零副作用。
 - **`cmd_auth.go`**：`login`、`logout`。
 - **`cmd_init.go`**：`init`（调用 `config.DefaultTemplate()` 生成当前 OS 可直接通过 `config.Load` 的模板）。
 - **`cmd_run.go`**：`run [--job <name>] [--dry-run]`（双信号 `stopCtx`/`forceCtx` 直接驱动 `Engine.Run`）、`daemon [--dry-run]`（**统一经 `app.ServiceMgr.RunInteractiveOrService` 启动**，兼容交互终端、Task Scheduler 与 Windows SCM 握手）。
@@ -672,13 +697,20 @@ easy_suite/
 - **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录，与现有 `release-easymac.yml` 同级）：
   - 触发：`push.tags: ["gsync-v*"]` 与 `workflow_dispatch`
   - `defaults.run.working-directory: easygsync`
-  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（可选注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`）→ `sh -n install.sh` 并把 `install.sh`（`0755`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
+  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（可选注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
 - **`easygsync/install.sh`**（随 Release 发布的一键安装器，POSIX sh）：
-  - 平台探测：`Darwin` 仅 `arm64`（Intel 直接报错退出），`Linux` 支持 `amd64`/`arm64`；其他 OS 指向 Release 页面的 Windows 产物。
+  - 平台探测：`Darwin` 仅 `arm64`（Intel 直接报错退出），`Linux` 支持 `amd64`/`arm64`；其他 OS 指向 Release 页面的 Windows 产物（Windows 改用 `install.ps1`）。
   - 下载 `gsync-<os>-<arch>` 与 `SHA256SUMS.txt`（默认 `releases/latest/download`，`GSYNC_VERSION` 可指定标签）→ 用 `sha256sum`/`shasum` 校验 → `install -m 0755` 到 `$GSYNC_HOME/bin/gsync`（默认 `~/.gsync`），macOS 去掉 `com.apple.quarantine`。
   - 以 `GSYNC_CONFIG_DIR=GSYNC_DATA_DIR=$GSYNC_HOME` 执行一次 `gsync init` 生成 `config.toml`（已存在则保留），因此二进制、配置、`state.db`、`token.enc` 全在同一隐藏目录。
   - 向 `~/.zshrc`（bash 为 `~/.bash_profile`/`~/.bashrc`，其他为 `~/.profile`）追加带 `# >>> gsync >>>` 标记的 `GSYNC_CONFIG_DIR`/`GSYNC_DATA_DIR`/`PATH` 三行，幂等；`GSYNC_NO_PROFILE=1` 可跳过。
   - 重跑即升级：保留配置、凭证与 `state.db`；结束时打印二进制/配置/凭证位置与下一步命令。
+- **`easygsync/install.ps1`**（与 `install.sh` 等价的 Windows 一键安装器，纯 ASCII、兼容 Windows PowerShell 5.1 与 PowerShell 7）：
+  - 调用方式：`irm https://github.com/chenpey/easy_suite/releases/latest/download/install.ps1 | iex`；全程用 `throw` 报错而非 `exit`，避免 `| iex` 时关掉调用方 shell。环境变量同 `install.sh`：`GSYNC_HOME`/`GSYNC_VERSION`/`GSYNC_NO_PROFILE=1`。
+  - 平台探测：仅 `AMD64`（`gsync-windows-amd64.exe`）；`ARM64`/x86 直接报错；32 位 PowerShell 用 `PROCESSOR_ARCHITEW6432` 识别真实架构；PS 5.1 下补开 TLS 1.2。
+  - 下载 `gsync-windows-amd64.exe` 与 `SHA256SUMS.txt`（3 次尝试）→ `Get-FileHash -Algorithm SHA256` 校验 → `Copy-Item -Force` 到 `$GSYNC_HOME\bin\gsync.exe`（默认 `%USERPROFILE%\.gsync\bin\gsync.exe`；目标被运行中的进程锁定时报错而非半写）。
+  - 以 `GSYNC_CONFIG_DIR=GSYNC_DATA_DIR=$GSYNC_HOME` 执行一次 `gsync.exe init`（已存在 `config.toml` 则保留）。
+  - Windows 无 shell profile：改用户环境块（`HKCU\Environment`）——向用户 `Path` 幂等追加 `$GSYNC_HOME\bin`（直接走注册表读写，保留原 `REG_EXPAND_SZ` 类型与 `%USERPROFILE%\...` 未展开项），并用 `SetEnvironmentVariable` 设置用户级 `GSYNC_CONFIG_DIR`/`GSYNC_DATA_DIR`（同时广播 `WM_SETTINGCHANGE` 让新终端生效）；同步更新当前会话 `PATH`；`GSYNC_NO_PROFILE=1` 可跳过。
+  - 结束时打印位置与下一步命令，自启给出 `schtasks /Create /TN "gsync" /TR "\"<exe>\" daemon" /SC ONLOGON /RL LIMITED`（与 `gsync service install` 在 Windows 上的拒绝指引一致）。
 
 ---
 
@@ -694,7 +726,7 @@ easy_suite/
 | `gsync init` | 无 | 在标准配置目录创建目录并调用 `config.DefaultTemplate()`（即 `DefaultTemplateForOS(runtime.GOOS)`）生成当前平台可直接通过 `config.Load` 的默认 `config.toml` 模板（Windows 使用单引号免转义绝对路径示例，如 `'D:\data\stock_kline'`）；若 `config.toml` 已存在则**拒绝覆盖**（防止误覆用户配置），输出已有路径并返回退出码 `1`。 |
 | `gsync run` | `--job <name>`（可选）<br>`--dry-run`（可选 bool） | 立即执行一次备份（**忽略 `schedule.allowed_windows` 限制**）。先非阻塞获取 `sync.lock`（冲突则记录日志并跳过，退出码 `6`）；验证配置与登录凭证；若指定 `--job` 且不存在则报退出码 `2`；`--dry-run` 与 `config.security.dry_run` 取逻辑 OR。 |
 | `gsync daemon` | `--dry-run`（可选 bool） | **统一经 `ServiceManager.RunInteractiveOrService` 启动**（兼容终端交互、Windows Task Scheduler、launchd、systemd 及 Windows SCM 握手）：启动时先校验配置与登录凭证（使用 `token.enc` 时无 TTY 须设 `GSYNC_MASTER_KEY`；若交互前台启动已解锁则在内存缓存本次口令供后续 Token 刷新回写复用，绝不阻塞等 TTY），随后立即做一次时间窗检查，此后每 `interval_minutes` 触发一次；在时间窗内尝试非阻塞加锁执行所有 `enabled=true` 任务，锁冲突记 `WARN` 并跳过；捕获 `SIGINT`/`SIGTERM` 或服务 `Stop` 回调后取消 `stopCtx`，等待当前分片完成并落盘断点后优雅退出（退出码 `0`）。 |
-| `gsync status` | 无 | **纯离线只读查询（绝不探测或抢占 `sync.lock`，绝不调用 `PassphraseProvider` 触发 TTY 交互）**：输出登录状态与凭证后端（未登录显示 `not logged in`；`token.enc` 存在且未设 `GSYNC_MASTER_KEY` 时直接显示 `locked`，均正常退出 `0`）、配置与数据目录路径、每个配置 Job 的策略/启用状态/最近运行时间与结果/跟踪文件数/待续传会话数。 |
+| `gsync status` | 无 | **纯离线只读查询（绝不探测或抢占 `sync.lock`，绝不调用 `PassphraseProvider` 触发 TTY 交互，不创建 `<DataDir>`/`<DataDir>/logs`、不写持久日志）**：输出登录状态与凭证后端（未登录显示 `not logged in`；`token.enc` 存在且未设 `GSYNC_MASTER_KEY` 时直接显示 `locked`，均正常退出 `0`）、配置与数据目录路径、`log file:    <DataDir>/logs/gsync.log` 日志文件路径、每个配置 Job 的策略/启用状态/最近运行时间与结果/跟踪文件数/待续传会话数。 |
 | `gsync service install` | 无 | 先校验 `config.toml` 存在且合法；按平台执行：<br>• **macOS**：经 `kardianos/service` 注册 `UserService=true` 至 `~/Library/LaunchAgents/`（参数 `["daemon"]`）并启动；<br>• **Linux**：经 `kardianos/service` 注册 `UserService=true` 至 `~/.config/systemd/user/`（参数 `["daemon"]`）并启动，stdout 提示 `loginctl enable-linger $USER` 及 headless `GSYNC_MASTER_KEY` 环境文件配置；<br>• **Windows**：**确定性拒绝静默以 `LocalSystem` 注册**（不向 SCM 写入任何服务，返回 `ErrWindowsServiceRequiresUserAccount`，退出码 `1`），因 `LocalSystem` 与当前用户 `%APPDATA%`/`%LOCALAPPDATA%` 及 Windows Credential Manager 强隔离；stderr 输出明确根因与两条确定替代路径：① 推荐用户态登录自启命令 `schtasks /Create /TN "gsync" /TR "\"<execPath>\" daemon" /SC ONLOGON /RL LIMITED`（原生复用用户配置与 Credential Manager，零明文密钥）；② 若确需 Windows SCM 服务，指引管理员显式指定当前用户账户运行 `sc create gsync binPath= "\"<execPath>\" daemon" obj= "<DOMAIN>\<User>"`（`daemon` 已通过 `RunInteractiveOrService` 原生支持 SCM 握手与停机）。 |
 | `gsync service uninstall` | 无 | 停止（若运行中）并卸载 `gsync` 系统后台服务（macOS/Linux 卸载用户级服务；Windows 若用户曾手动配置 SCM 服务亦可经其停止并卸载，使用 `schtasks` 则提示 `schtasks /Delete /TN "gsync" /F`）；不删除 `config.toml`、`state.db` 或已保存凭证。 |
 
@@ -853,13 +885,14 @@ CREATE TABLE IF NOT EXISTS job_meta (
 - **明文内容**：`cred.Token` 的 JSON 序列化字节。
 
 ### 4.5 平台目录解析与 `credentials.json` 优先级
-| 平台 (`GOOS`) | 配置目录（`config.toml`, `credentials.json`） | 数据与状态目录（`state.db`, `sync.lock`, `token.enc`, `tmp/`） |
+| 平台 (`GOOS`) | 配置目录（`config.toml`, `credentials.json`） | 数据与状态目录（`state.db`, `sync.lock`, `token.enc`, `tmp/`, `logs/gsync.log`） |
 | --- | --- | --- |
 | `darwin` | `~/Library/Application Support/gsync` | `~/Library/Application Support/gsync` |
 | `linux` | `$XDG_CONFIG_HOME/gsync`（空或非绝对路径则 `~/.config/gsync`） | `$XDG_DATA_HOME/gsync`（空或非绝对路径则 `~/.local/share/gsync`） |
 | `windows` | `%APPDATA%\gsync` | `%LOCALAPPDATA%\gsync`（空则回退 `%APPDATA%\gsync`） |
 
 - **测试/部署覆盖环境变量**：若设置非空 `GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR`，优先使用该路径（便于离线测试与容器隔离）。
+- **持久化排障日志**：`<DataDir>/logs/gsync.log`（目录 `0700`、文件与 `gsync.log.lock` `0600`，Unix；Windows 依赖用户私有 `%LOCALAPPDATA%` ACL），按单文件 5 MiB 轮转、最多保留 `gsync.log.1` ~ `.3` 三份；位于 `<DataDir>` 内，受 `config.ValidateWithDirs` 保护，绝不落入 `local_dir` 且不被备份上传。
 - **`ClientID` / `ClientSecret` 读取优先级**（文件名统一遵循 spec §3.1 为复数 `credentials.json`）：
   1. `<ConfigDir>/credentials.json` 存在时最高优先：支持 Google Cloud Console 下载的标准格式 `{"installed":{"client_id":"...","client_secret":"...","auth_uri":"...","token_uri":"..."}}`，并兼容扁平 JSON `{"client_id":"...","client_secret":"..."}`。
   2. 回退到编译期 `-ldflags` 注入的 `auth.DefaultClientID` / `auth.DefaultClientSecret`。
@@ -894,8 +927,11 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | 软删除（唯一删除路径） | `PATCH /drive/v3/files/{fileId}?fields=id,trashed` | JSON Body：`{"trashed": true}`；校验响应 `200 OK` |
 
 ### 4.7 日志与脱敏契约
-- 使用 `log/slog`，默认 `INFO` 级输出到 `stderr`（`stdout` 保留给 `status`/`init`/`login` 授权 URL 等命令输出）；通过 `GSYNC_LOG_LEVEL=debug|info|warn|error` 调整级别。
-- `RedactingHandler` 包装底层 `slog.Handler`：对所有属性键做大小写不敏感子串匹配（`token`、`refresh_token`、`access_token`、`client_secret`、`authorization`、`master_key`、`passphrase`、`password`、`secret`），命中一律替换为 `"[REDACTED]"`；URL 经 `SanitizeURL` 擦除敏感查询参数；业务代码严禁将凭证明文直接拼入日志消息或属性。
+- **双写持久化**：使用 `log/slog`，默认 `INFO` 级经唯一 `RedactingHandler` 单次脱敏、单次格式化后，由 `logging.MultiSink` 独立写入 `stderr` 与 `<DataDir>/logs/gsync.log`（`stdout` 保留给 `status`/`init`/`login` 授权 URL 等命令输出）；通过 `GSYNC_LOG_LEVEL=debug|info|warn|error` 调整级别。生产装配为 `NewLogger(sink, level).With("pid", os.Getpid())`；`App.Execute` 对非 `status` 命令失败记录 `cli: command failed`（`command`/`exit_code`/`error`）；Engine 记录 `engine: job started` 与 `engine: job finished` / `engine: job interrupted` / `engine: job finished with error`（计数、耗时、错误）；Daemon 记录 `scheduler: daemon started` 与 `scheduler: daemon stopped` / `scheduler: daemon stopped with error`，不再重复输出 per-job 汇总；`sysservice` 服务托管 panic 经 `SetLogger` 写入同一日志。
+- **轮转与安全**：`RotatingFileWriter` 惰性打开（`gsync status` 与 `--help` 绝不创建 `<DataDir>/logs`），单文件 5 MiB 轮转、最多保留 3 份备份（`gsync.log.1` ~ `.3`；`maxBackups=0` 直接替换不留备份）。Unix 下目录 `0700`、日志文件/备份/`gsync.log.lock` `0600`；`Lstat` 拒绝符号链接或非普通文件，`gofrs/flock`（200ms 超时后降级为无锁 `O_APPEND`，不阻塞备份）串行化跨进程轮转，每次写入后立即关闭句柄。
+- **故障降级边界**：文件创建/打开/轮转/写入失败（只读目录、磁盘满、权限异常、符号链接）时 `MultiSink` 向 `stderr` 输出**一次**降级告警，日志持续输出到 `stderr`，业务备份与退出码不受影响，目录恢复可写后自动恢复落盘；注入 writer 的 `stderr` 写错误 / `EBADF` 类失败不阻断 `gsync.log` 落盘。**平台事实**：POSIX 下 `stderr` 为真实管道且读端已退出时，`write(fd 2)` 随 `EPIPE` 触发 `SIGPIPE`，Go 运行时按默认处置终止进程，本设计不承诺该场景（`gsync` 既有行为，非本次回归）；daemon / service 的 `stderr` 应重定向到文件或 `/dev/null`，不要接可能提前退出的管道。
+- **只读取舍**：`gsync status` 保持零副作用（不创建 `<DataDir>`、`logs/`，不碰 `sync.lock`/`state.db` 写路径），因此 `status` 返回非 0 时错误仅上 `stderr`、不进入持久日志（README 排障说明已明示）。
+- `RedactingHandler` 包装底层 `slog.Handler`：对所有属性键做大小写不敏感子串匹配（`token`、`refresh_token`、`access_token`、`client_secret`、`authorization`、`master_key`、`passphrase`、`password`、`secret`），命中一律替换为 `"[REDACTED]"`；URL 经 `SanitizeURL` 擦除敏感查询参数（`code`/`token`/`access_token`/`refresh_token`/`upload_id`）；业务代码严禁将凭证明文直接拼入日志消息或属性。
 
 ---
 
@@ -911,6 +947,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | 运行历史统计 (`job_runs`) | `<DataDir>/state.db`（本地 SQLite） | `gsync` 追加写 | 供 `gsync status` 纯离线展示各 Job 最近执行时间、状态、字节数与错误 |
 | 归档暂存包 | `<DataDir>/tmp/<archive>.tar.zst[.part]` | `gsync` 读写与清理 | 严禁落在 `local_dir`；上传成功落盘后立即删除，分片优雅停机时保留以供下次续传 |
 | 进程互斥锁 | `<DataDir>/sync.lock` | `gsync` 非阻塞排他锁 | 防止定时任务与手动 `run` 重入 |
+| 持久化排障日志 | `<DataDir>/logs/gsync.log`（`.1` ~ `.3` 备份 + `gsync.log.lock`） | `gsync` 本机独占写（目录 `0700`、文件/锁 `0600`） | 经 `RedactingHandler` 脱敏后的结构化文本；仅本机留存，绝不落入 `local_dir`、不被备份上传；`gsync status` 只读零副作用不创建/写入 |
 | 云端目录树、文件实体、回收站 | Google Drive（`drive.file` 隔离空间） | `gsync` 仅创建/更新/移入回收站 | 云端存在性真相（`delete_extra` 与 `keep_versions` 清理以实时列出的云端非回收站对象为准，而非盲信本地表） |
 | 路径→FolderID 映射 | 进程内存 `PathResolver` | 仅单次运行内存缓存 | 每次 `run`/每轮 `daemon` 独立解析（含 `"/" -> 真实规范 root.ID` 缓存），不跨进程持久化（避免云端目录被用户手工移入回收站导致陈旧缓存） |
 

@@ -1,17 +1,17 @@
 # `gsync` 技术规格说明书（Technical Specification v1.2）
 
 **定位**：一款零业务耦合、单文件部署、跨平台（macOS / Debian & Ubuntu / Windows）的 Google Drive **单向安全备份工具**。
-**v1 核心原则**：**只读本地，只写云端**（不提供 `download` 功能，灾难恢复直接通过 Google Drive 网页版下载解压，从物理层面杜绝反向覆盖本地数据的风险）。
+**v1 核心原则**：**只读本地，只写云端**（本地仅做只读扫描与上传，灾难恢复直接通过 Google Drive 网页版下载解压，保障本地数据安全）。
 
 ---
 
 ## 1. 技术选型（跨平台最优解）
 
-底层采用 **Go 1.23+** 与纯 Go（Zero-CGO）依赖栈，无需安装任何运行时，单台机器即可交叉编译出三端单文件可执行程序。
+底层采用 **Go 1.26+** 与纯 Go（Zero-CGO）依赖栈，单台机器即可交叉编译出三端单文件可执行程序。
 
 | 模块 | 选型方案 | 选型理由 |
 | --- | --- | --- |
-| **开发语言** | Go 1.23+ | 单文件静态编译，并发与流式 IO 性能优异 |
+| **开发语言** | Go 1.26+ | 单文件静态编译，并发与流式 IO 性能优异 |
 | **配置解析** | `pelletier/go-toml/v2` | 纯 Go TOML 解析库，支持 `#` 注释与 Windows 单引号免转义路径，无缩进隐患 |
 | **CLI 框架** | `spf13/cobra` | 标准的子命令、参数解析与帮助文档生成 |
 | **状态存储** | `modernc.org/sqlite` | 纯 Go 实现的 SQLite（免 CGO），保证状态更新事务一致性 |
@@ -24,15 +24,17 @@
 
 ## 2. 跨平台规范与路径隔离
 
-工具严格与业务目录物理隔离，所有配置、状态库和锁文件均存放在操作系统标准用户目录下，绝不侵入被备份的业务目录。
+工具严格与业务目录物理隔离，所有配置、状态库、锁文件与排障日志均存放在操作系统标准用户目录下，绝不侵入被备份的业务目录。
 
 ### 2.1 三端标准目录映射
 
-| 平台 | 配置目录（`config.toml`） | 数据与状态目录（`state.db`, `sync.lock`） | 钥匙串后端 |
+| 平台 | 配置目录（`config.toml`） | 数据与状态目录（`state.db`, `sync.lock`, `logs/gsync.log`） | 钥匙串后端 |
 | --- | --- | --- | --- |
 | **macOS** | `~/Library/Application Support/gsync/` | `~/Library/Application Support/gsync/` | macOS Keychain |
 | **Linux (Debian/Ubuntu)** | `~/.config/gsync/` | `~/.local/share/gsync/` | GNOME Keyring / Secret Service（无桌面时降级为加密文件） |
 | **Windows** | `%APPDATA%\gsync\` | `%LOCALAPPDATA%\gsync\` | Windows Credential Manager |
+
+* **持久化轮转日志**：排障与运行日志在经 `RedactingHandler` 脱敏后双写 `stderr` 与 `<数据目录>/logs/gsync.log`，单文件 5 MiB 轮转、最多保留 3 份备份（`gsync.log.1` ~ `.3`），Unix 下目录 `0700`、文件与轮转锁 `0600`；日志目录不可写时自动降级为仅输出 `stderr` 并告警一次，保障备份流程继续运行。`gsync status` 保持严格只读，输出直接打印至终端。
 
 ### 2.2 跨平台兼容性约束
 
@@ -161,12 +163,12 @@ CREATE TABLE upload_sessions (
 
 ### 5.4 安全防线（Guardrails）
 
-* **本地绝对只读**：引擎代码不包含任何修改、重命名或删除 `local_dir` 文件的系统调用。
-* **云端软删除**：无论是 `archive` 清理超期快照，还是 `sync` 开启 `delete_extra`，云端删除一律调用 `files.update(trashed=true)` 移入回收站（保留 30 天缓冲期），绝不调用 `files.delete`。
-* **熔断机制（Circuit Breaker）**：当 `sync` 策略开启 `delete_extra = true` 时，若单次计划删除数超过 `max_delete_count` 或 `max_delete_ratio`，立即中止整个 Job 并输出告警，防止本地硬盘未挂载导致云端清空。
-* **不可读即不删**：扫描时读不到的本地目录或文件（权限、I/O 错误）既不上传也不参与删除；其下云端文件保留、本次 Job 记为 `failed` 并在下一轮重试，避免把权限问题误判为「本地已删除」。
-* **不完整不打包**：`archive` 遇到不可读目录或文件时拒绝打包，历史快照不受 `keep_versions` 滚动影响。
-* **演习模式**：支持全局配置或命令行 `--dry-run`，仅输出待执行计划，不产生任何云端写入。
+* **本地只读访问**：引擎仅以只读方式扫描与读取 `local_dir`。
+* **云端软删除**：无论是 `archive` 清理超期快照，还是 `sync` 开启 `delete_extra`，云端删除统一调用 `files.update(trashed=true)` 移入回收站（保留 30 天缓冲期）。
+* **熔断机制（Circuit Breaker）**：当 `sync` 策略开启 `delete_extra = true` 时，若单次计划删除数或比例达到 `max_delete_count` / `max_delete_ratio` 阈值，立即中止整个 Job 并输出告警，保护云端数据。
+* **读取异常保护**：扫描遇到本地权限或 I/O 异常时保留对应云端文件，将本次 Job 记为 `failed` 并在下一周期重试。
+* **完整归档校验**：`archive` 在确认源目录完整可读后才执行打包，且在新快照校验成功后滚动更新历史版本。
+* **演习模式**：支持全局配置或命令行 `--dry-run`，仅输出待执行计划。
 
 ---
 
@@ -198,7 +200,7 @@ gsync service uninstall               # 卸载系统后台服务
 
 通过 `Makefile` 或 GitHub Actions 使用 `CGO_ENABLED=0` 一键产出三端无依赖单文件：
 
-* **macOS**：`gsync-darwin-arm64`（Apple Silicon；不再分发 Intel `amd64` 产物）
+* **macOS**：`gsync-darwin-arm64`（Apple Silicon）
 * **Linux (Debian / Ubuntu)**：`gsync-linux-amd64`、`gsync-linux-arm64`
 * **Windows**：`gsync-windows-amd64.exe`
-* **安装器**：`install.sh` 随 Release 一同发布，`curl -fsSL .../releases/latest/download/install.sh | sh` 即把二进制与配置按同一隐藏目录（默认 `~/.gsync`）装好并写入 PATH（`.github/workflows/release-gsync.yml` 构建后 `install -m 0755 install.sh dist/`）
+* **安装器**：`install.sh` 与 `install.ps1` 随 Release 一同发布：`curl -fsSL .../releases/latest/download/install.sh | sh`（macOS/Linux）与 `irm .../releases/latest/download/install.ps1 | iex`（Windows）即把二进制与配置按同一隐藏目录（默认 `~/.gsync` / `%USERPROFILE%\.gsync`）装好并写入 user PATH（`.github/workflows/release-gsync.yml` 构建后分别放入 `dist/`）

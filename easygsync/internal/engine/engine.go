@@ -212,6 +212,11 @@ func (e *Engine) selectJobs(jobFilter string) ([]config.JobConfig, error) {
 // runJob executes one job and always records its outcome in job_runs.
 func (e *Engine) runJob(stopCtx, forceCtx context.Context, job config.JobConfig, dryRun bool) JobSummary {
 	startedAt := e.clock()
+	e.logger.Info("engine: job started",
+		"job", job.Name,
+		"strategy", job.Strategy,
+		"remote_dir", job.RemoteDir,
+		"dry_run", dryRun)
 	summary := JobSummary{JobName: job.Name, Strategy: job.Strategy}
 
 	status, err := e.execute(stopCtx, forceCtx, job, dryRun, &summary)
@@ -221,11 +226,12 @@ func (e *Engine) runJob(stopCtx, forceCtx context.Context, job config.JobConfig,
 	summary.Status = status
 	summary.Err = err
 
+	finishedAt := e.clock()
 	record := state.JobRun{
 		JobName:       job.Name,
 		Strategy:      job.Strategy,
 		StartedAt:     startedAt,
-		FinishedAt:    e.clock(),
+		FinishedAt:    finishedAt,
 		Status:        status,
 		FilesUploaded: summary.FilesUploaded,
 		FilesSkipped:  summary.FilesSkipped,
@@ -241,6 +247,29 @@ func (e *Engine) runJob(stopCtx, forceCtx context.Context, job config.JobConfig,
 		if summary.Err == nil {
 			summary.Err = recordErr
 		}
+	}
+	duration := finishedAt.Sub(startedAt).Round(time.Millisecond)
+	attrs := []any{
+		"job", job.Name,
+		"strategy", job.Strategy,
+		"status", summary.Status,
+		"dry_run", dryRun,
+		"uploaded", summary.FilesUploaded,
+		"skipped", summary.FilesSkipped,
+		"trashed", summary.FilesTrashed,
+		"bytes", summary.BytesUploaded,
+		"duration", duration,
+	}
+	if summary.ArtifactName != "" {
+		attrs = append(attrs, "artifact", summary.ArtifactName)
+	}
+	switch {
+	case summary.Err == nil:
+		e.logger.Info("engine: job finished", attrs...)
+	case summary.Status == statusInterrupted:
+		e.logger.Warn("engine: job interrupted", append(attrs, "error", summary.Err)...)
+	default:
+		e.logger.Error("engine: job finished with error", append(attrs, "error", summary.Err)...)
 	}
 	return summary
 }

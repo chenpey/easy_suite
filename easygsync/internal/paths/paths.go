@@ -122,6 +122,12 @@ func (d Dirs) TokenFile() string { return filepath.Join(d.DataDir, "token.enc") 
 // StagingDir is the directory holding archive staging files.
 func (d Dirs) StagingDir() string { return filepath.Join(d.DataDir, "tmp") }
 
+// LogDir is the directory holding persistent rotated log files (<DataDir>/logs).
+func (d Dirs) LogDir() string { return filepath.Join(d.DataDir, "logs") }
+
+// LogFile is the active persistent log file (<DataDir>/logs/gsync.log).
+func (d Dirs) LogFile() string { return filepath.Join(d.LogDir(), "gsync.log") }
+
 // defaultDirs returns the standard per-OS directories.
 func defaultDirs(goos string, getenv func(string) string, userHome func() (string, error)) (string, string, error) {
 	switch goos {

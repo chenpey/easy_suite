@@ -167,6 +167,7 @@ gsync installed.
   config   : $home_dir/config.toml
   oauth    : $home_dir/credentials.json   (Google Cloud "Desktop app" JSON)
   state    : $home_dir/state.db, token.enc, sync.lock, tmp/
+  logs     : $home_dir/logs/gsync.log
 
 Open a new terminal (or run: . "$profile"), then:
 

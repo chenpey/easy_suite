@@ -80,31 +80,40 @@ type App struct {
 	BrowserOpener auth.BrowserOpener
 	ServiceMgr    sysservice.ServiceManager
 	Clock         func() time.Time
+
+	logCloser io.Closer
 }
 
 // NewDefaultApp assembles the production dependency set behind an App: the
-// OS-standard directories, the stderr logger at GSYNC_LOG_LEVEL, the OS keyring,
-// the terminal passphrase source, the OAuth/Drive endpoints, the system browser
-// and the OS service manager. Only resolving the directory layout can fail.
+// OS-standard directories, the dual-sink logger at GSYNC_LOG_LEVEL (stderr plus
+// the lazily opened rotated log file), the OS keyring, the terminal passphrase
+// source, the OAuth/Drive endpoints, the system browser and the OS service
+// manager. Only resolving the directory layout can fail.
 func NewDefaultApp() (*App, error) {
 	dirs, err := paths.ResolveDefault()
 	if err != nil {
 		return nil, err
 	}
+	fileWriter := logging.NewRotatingFileWriter(dirs.LogFile(), logging.DefaultMaxBytes, logging.DefaultMaxBackups)
+	sink := logging.NewMultiSink(os.Stderr, fileWriter, dirs.LogFile())
+	logger := logging.NewLogger(sink, logging.ParseLevel(os.Getenv("GSYNC_LOG_LEVEL"))).With("pid", os.Getpid())
+	svcMgr := sysservice.NewKardianosManager("", os.Stdout, os.Stderr)
+	svcMgr.SetLogger(logger)
 	return &App{
 		Dirs:          dirs,
 		Stdout:        os.Stdout,
 		Stderr:        os.Stderr,
 		Stdin:         os.Stdin,
-		Logger:        logging.NewLogger(os.Stderr, logging.ParseLevel(os.Getenv("GSYNC_LOG_LEVEL"))),
+		Logger:        logger,
 		Keyring:       cred.OSKeyring{},
 		HTTPClient:    &http.Client{Timeout: defaultHTTPTimeout},
 		Endpoints:     auth.DefaultEndpoints(),
 		APIBaseURL:    drive.DefaultAPIBaseURL,
 		UploadBaseURL: drive.DefaultUploadBaseURL,
 		BrowserOpener: auth.OpenSystemBrowser,
-		ServiceMgr:    sysservice.NewKardianosManager("", os.Stdout, os.Stderr),
+		ServiceMgr:    svcMgr,
 		Clock:         time.Now,
+		logCloser:     fileWriter,
 	}, nil
 }
 
@@ -116,6 +125,8 @@ func Execute(app *App, args []string) int {
 }
 
 // Execute runs the command tree under ctx and returns the process exit code.
+// Every non-status failure is also written to the persistent log through the
+// App logger; status stays zero-side-effect and never touches the log file.
 func (a *App) Execute(ctx context.Context, args []string) int {
 	if a == nil {
 		fmt.Fprintln(os.Stderr, "gsync: missing application dependencies")
@@ -123,11 +134,39 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 	}
 	root := NewRootCmd(a)
 	root.SetArgs(args)
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	code := exitCode(err)
 	if err != nil {
 		fmt.Fprintf(a.stderr(), "gsync: %v\n", err)
+		if shouldLogCommandFailure(cmd) {
+			command := "gsync"
+			if cmd != nil && cmd.CommandPath() != "" {
+				command = cmd.CommandPath()
+			}
+			a.logger().Error("cli: command failed",
+				"command", command,
+				"exit_code", code,
+				"error", err)
+		}
 	}
-	return exitCode(err)
+	return code
+}
+
+// shouldLogCommandFailure keeps the read-only status command out of the
+// persistent log: its errors must not create <DataDir>/logs.
+func shouldLogCommandFailure(cmd *cobra.Command) bool {
+	return cmd == nil || cmd.Name() != "status"
+}
+
+// Close releases resources owned by App (such as the rotating log writer).
+// It is safe to call on a nil App or more than once.
+func (a *App) Close() error {
+	if a == nil || a.logCloser == nil {
+		return nil
+	}
+	closer := a.logCloser
+	a.logCloser = nil
+	return closer.Close()
 }
 
 // exitCode maps an error onto the frozen exit code table (design §4.1/§7.2).
@@ -282,7 +321,9 @@ func (a *App) openBrowser() auth.BrowserOpener {
 
 func (a *App) serviceManager() sysservice.ServiceManager {
 	if a.ServiceMgr == nil {
-		return sysservice.NewKardianosManager("", a.stdout(), a.stderr())
+		mgr := sysservice.NewKardianosManager("", a.stdout(), a.stderr())
+		mgr.SetLogger(a.logger())
+		return mgr
 	}
 	return a.ServiceMgr
 }

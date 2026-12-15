@@ -102,6 +102,15 @@ func NewKardianosManager(goos string, stdout, stderr io.Writer) *KardianosManage
 	}
 }
 
+// SetLogger overrides the logger used for service-managed panic diagnostics.
+// Nil receiver or nil logger is ignored.
+func (m *KardianosManager) SetLogger(logger *slog.Logger) {
+	if m == nil || logger == nil {
+		return
+	}
+	m.logger = logger
+}
+
 // Install registers and starts the user-level service.
 func (m *KardianosManager) Install(cfg ServiceConfig) error {
 	if m.goos == goosWindows {

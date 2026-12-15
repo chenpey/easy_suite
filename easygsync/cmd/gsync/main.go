@@ -16,5 +16,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gsync:", err)
 		os.Exit(1)
 	}
-	os.Exit(app.Execute(context.Background(), os.Args[1:]))
+	code := app.Execute(context.Background(), os.Args[1:])
+	// os.Exit skips deferred calls, so release App resources explicitly first.
+	_ = app.Close()
+	os.Exit(code)
 }
