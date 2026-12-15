@@ -2,7 +2,9 @@ package drive
 
 import (
 	"context"
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -100,12 +102,39 @@ func TestPathResolverRootCanonicalID(t *testing.T) {
 		}
 	})
 
-	t.Run("literal root alias is rejected as a parent ID", func(t *testing.T) {
+	t.Run("root alias fallback when files.get(root) is hidden", func(t *testing.T) {
 		fake := newFakeDrive(t)
 		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
-		resolver := NewPathResolver(client)
-		if _, _, err := resolver.EnsureParentDirs(ctx, ctx, "root", "sub/a.txt", true); err == nil {
-			t.Fatal("EnsureParentDirs with the \"root\" alias returned nil error")
+		resolver := NewPathResolver(rootHiddenFolderClient{client})
+
+		rootID, found, err := resolver.ResolveDir(ctx, ctx, "/", false)
+		if err != nil || !found || rootID != rootAlias {
+			t.Fatalf("ResolveDir(/) = (%q, %v, %v), want (%q, true, nil)", rootID, found, err, rootAlias)
+		}
+
+		workID, found, err := resolver.ResolveDir(ctx, ctx, "/Backups/Work", true)
+		if err != nil || !found || workID == rootAlias || workID == "" {
+			t.Fatalf("ResolveDir(/Backups/Work) = (%q, %v, %v), want a canonical folder ID", workID, found, err)
+		}
+		backups := fake.filesIn(fakeRootID)
+		if len(backups) != 1 || backups[0].Name != "Backups" {
+			t.Fatalf("root children = %+v, want one Backups folder", backups)
+		}
+		work := fake.filesIn(backups[0].ID)
+		if len(work) != 1 || work[0].Name != "Work" || work[0].ID != workID {
+			t.Fatalf("Backups children = %+v, want Work folder %q", work, workID)
+		}
+
+		subID, found, err := resolver.EnsureParentDirs(ctx, ctx, rootAlias, "sub/a.txt", true)
+		if err != nil || !found {
+			t.Fatalf("EnsureParentDirs(root, sub/a.txt) = (%q, %v, %v)", subID, found, err)
+		}
+		sub := fake.filesIn(fakeRootID)
+		if len(sub) != 2 {
+			t.Fatalf("root children = %+v, want Backups and sub", sub)
+		}
+		if !OwnsExpectedRemote(&RemoteFile{Name: "a.txt", MimeType: "text/plain", Parents: []string{fakeRootID}}, "a.txt", rootAlias) {
+			t.Fatal("OwnsExpectedRemote rejected a file under the canonical root when the expected parent is the root alias")
 		}
 	})
 
@@ -140,6 +169,49 @@ func TestPathResolverRootCanonicalID(t *testing.T) {
 			t.Fatalf("HTTP requests = %d, want 0", got)
 		}
 	})
+}
+
+// rootHiddenFolderClient simulates the drive.file scope: Drive answers 404 for
+// GET /files/root while still accepting the root alias as a parent in list and
+// create calls.
+type rootHiddenFolderClient struct{ FolderClient }
+
+func (c rootHiddenFolderClient) GetFile(stopCtx, forceCtx context.Context, fileID string) (*RemoteFile, error) {
+	if fileID == rootAlias {
+		return nil, nil
+	}
+	return c.FolderClient.GetFile(stopCtx, forceCtx, fileID)
+}
+
+// TestUploadUnderRootAliasAdoptsCanonicalParent covers the write path under the
+// drive.file fallback: a file created with the root alias is stored by Drive
+// under the canonical root ID and must still verify as owned by the alias.
+func TestUploadUnderRootAliasAdoptsCanonicalParent(t *testing.T) {
+	fake := newFakeDrive(t)
+	client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+	content := []byte("hello root alias")
+	path, _ := writeLocalFile(t, "alias.txt", content)
+	sessions := newMemSessions()
+	req := newUploadRequest(path, "alias.txt", 256*1024)
+	req.ParentFolderID = rootAlias
+
+	ctx := context.Background()
+	result, err := client.UploadResumable(ctx, ctx, req, sessions)
+	if err != nil {
+		t.Fatalf("UploadResumable under root alias error = %v", err)
+	}
+	stored, ok := fake.fileByID(result.FileID)
+	if !ok || len(stored.Parents) != 1 || stored.Parents[0] != fakeRootID {
+		t.Fatalf("stored file parents = %+v, want [%s]", stored, fakeRootID)
+	}
+	remote, err := client.GetFile(ctx, ctx, result.FileID)
+	if err != nil || remote == nil {
+		t.Fatalf("GetFile(%s) = (%v, %v)", result.FileID, remote, err)
+	}
+	wantMD5 := fmt.Sprintf("%x", md5.Sum(content))
+	if !MatchesExpectedRemote(remote, "alias.txt", rootAlias, int64(len(content)), wantMD5) {
+		t.Fatalf("remote %+v was not adopted through the root alias", remote)
+	}
 }
 
 // TestPathResolverRelativeCacheIsRootScoped covers the cache key: subdirectories

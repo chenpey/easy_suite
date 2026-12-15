@@ -386,6 +386,38 @@ func TestRetryBackoffAndSessionRebuild(t *testing.T) {
 		}
 	})
 
+	t.Run("accessNotConfigured surfaces Google message without retry", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		fileID := fake.addFile("a.txt", fake.rootID, []byte("a"))
+		policy, sleeps := fastRetryPolicy()
+		client := testClient(fake, testTokens(), policy)
+		fake.pushFault(fakeFault{
+			method:       http.MethodGet,
+			pathContains: "/drive/v3/files/" + fileID,
+			status:       http.StatusForbidden,
+			body:         `{"error":{"code":403,"message":"Google Drive API has not been used in project 660478271350 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=660478271350 then retry.","errors":[{"reason":"accessNotConfigured"}]}}`,
+		})
+		ctx := context.Background()
+		_, err := client.GetFile(ctx, ctx, fileID)
+		if err == nil {
+			t.Fatal("GetFile returned nil error, want permanent 403 failure")
+		}
+		if !errors.Is(err, ErrAccessNotConfigured) {
+			t.Fatalf("error = %v, want ErrAccessNotConfigured", err)
+		}
+		for _, want := range []string{"accessNotConfigured", "has not been used in project 660478271350", "drive.googleapis.com/overview?project=660478271350"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q in message", err, want)
+			}
+		}
+		if got := fake.countRequests(http.MethodGet, "/drive/v3/files/"+fileID); got != 1 {
+			t.Fatalf("GET requests = %d, want 1 (zero retries)", got)
+		}
+		if got := len(sleeps.snapshot()); got != 0 {
+			t.Fatalf("backoff sleeps = %d, want 0", got)
+		}
+	})
+
 	t.Run("401 forces exactly one refresh", func(t *testing.T) {
 		fake := newFakeDrive(t)
 		fileID := fake.addFile("a.txt", fake.rootID, []byte("a"))

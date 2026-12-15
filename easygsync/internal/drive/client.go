@@ -73,6 +73,11 @@ var (
 	// ErrResponseTooLarge reports a Drive response body past maxResponseBytes. It
 	// is terminal: re-reading the same response cannot produce a smaller body.
 	ErrResponseTooLarge = errors.New("drive response body exceeds the read limit")
+
+	// ErrAccessNotConfigured marks a Drive 403 because the API is disabled for the
+	// OAuth client's Google Cloud project. It is a configuration error the user
+	// can fix in the Cloud Console, so the CLI maps it to exit code 4.
+	ErrAccessNotConfigured = errors.New("Google Drive API is not enabled for the OAuth client's Google Cloud project")
 )
 
 // TokenSource supplies bearer tokens. Both methods bind forceCtx: a first stop
@@ -772,39 +777,70 @@ func (c *Client) sendOnce(stopCtx, forceCtx context.Context, request apiRequest)
 	return resp, body, nil
 }
 
-// apiError is a permanent Drive API failure carrying Google's own reason.
+// apiError is a permanent Drive API failure carrying Google's own reason,
+// human-readable message and error envelope.
 type apiError struct {
 	Method     string
 	URL        string
 	StatusCode int
 	Reason     string
+	Message    string
 	Body       string
 }
 
 func (e *apiError) Error() string {
+	if e.Reason != "" && e.Message != "" && e.Message != e.Reason {
+		return fmt.Sprintf("drive: %s %s returned HTTP %d (%s): %s", e.Method, e.URL, e.StatusCode, e.Reason, e.Message)
+	}
 	if e.Reason != "" {
 		return fmt.Sprintf("drive: %s %s returned HTTP %d (%s)", e.Method, e.URL, e.StatusCode, e.Reason)
 	}
 	return fmt.Sprintf("drive: %s %s returned HTTP %d", e.Method, e.URL, e.StatusCode)
 }
 
+// Unwrap exposes ErrAccessNotConfigured so callers can classify a disabled API
+// project without string matching.
+func (e *apiError) Unwrap() error {
+	if e.Reason == "accessNotConfigured" {
+		return ErrAccessNotConfigured
+	}
+	return nil
+}
+
 func newAPIError(method, requestURL string, status int, body []byte) *apiError {
-	reason := googleErrorReason(body)
+	reason, message := googleErrorDetails(body)
+	if reason == "" {
+		reason = message
+	}
 	if reason == "" {
 		reason = truncateBody(body)
+	}
+	if message == reason {
+		message = ""
 	}
 	return &apiError{
 		Method:     method,
 		URL:        logging.SanitizeURL(requestURL),
 		StatusCode: status,
 		Reason:     reason,
+		Message:    truncateString(message, 512),
 		Body:       truncateBody(body),
 	}
 }
 
-// googleErrorReason extracts the first error reason from a Google error
-// payload.
+// googleErrorReason extracts the first error reason from a Google error payload,
+// falling back to its human-readable message.
 func googleErrorReason(body []byte) string {
+	reason, message := googleErrorDetails(body)
+	if reason != "" {
+		return reason
+	}
+	return message
+}
+
+// googleErrorDetails extracts the first error reason and the top-level error
+// message from a Google error payload.
+func googleErrorDetails(body []byte) (reason, message string) {
 	var payload struct {
 		Error struct {
 			Message string `json:"message"`
@@ -815,21 +851,27 @@ func googleErrorReason(body []byte) string {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
+		return "", ""
 	}
 	for _, item := range payload.Error.Errors {
 		if item.Reason != "" {
-			return item.Reason
+			reason = item.Reason
+			break
 		}
 	}
-	return payload.Error.Message
+	return reason, strings.TrimSpace(payload.Error.Message)
 }
 
 // truncateBody keeps an API error message readable.
 func truncateBody(body []byte) string {
-	const limit = 256
-	if len(body) <= limit {
-		return string(body)
+	return truncateString(string(body), 256)
+}
+
+// truncateString keeps an API error message readable without splitting a rune.
+func truncateString(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
 	}
-	return string(body[:limit]) + "…"
+	return string(runes[:limit]) + "…"
 }

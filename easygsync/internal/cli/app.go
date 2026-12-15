@@ -188,6 +188,7 @@ func exitCode(err error) int {
 	case errors.Is(err, lock.ErrLocked):
 		return exitLockBusy
 	case engine.IsAuthExpired(err),
+		errors.Is(err, drive.ErrAccessNotConfigured),
 		errors.Is(err, auth.ErrMissingClientID),
 		errors.Is(err, cred.ErrTokenNotFound),
 		errors.Is(err, cred.ErrMasterKeyRequired),

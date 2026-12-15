@@ -453,7 +453,7 @@ func (f *fakeDrive) handleCreateFolder(w http.ResponseWriter, r *http.Request, b
 		ID:       id,
 		Name:     payload.Name,
 		MimeType: FolderMimeType,
-		Parents:  payload.Parents,
+		Parents:  f.normalizeParents(payload.Parents),
 		Created:  time.Now().UTC(),
 	}
 	f.order = append(f.order, id)
@@ -465,6 +465,19 @@ func (f *fakeDrive) handleCreateFolder(w http.ResponseWriter, r *http.Request, b
 		panic(http.ErrAbortHandler)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+// normalizeParents mirrors Drive: the "root" alias is accepted as a parent but
+// stored and returned as the canonical root ID.
+func (f *fakeDrive) normalizeParents(parents []string) []string {
+	normalized := make([]string, len(parents))
+	for index, parent := range parents {
+		if parent == "root" {
+			parent = f.rootID
+		}
+		normalized[index] = parent
+	}
+	return normalized
 }
 
 func (f *fakeDrive) handleTrash(w http.ResponseWriter, r *http.Request, body []byte) {
@@ -494,7 +507,7 @@ func (f *fakeDrive) handleSessionStart(w http.ResponseWriter, r *http.Request, b
 		writeGoogleError(w, http.StatusBadRequest, "badRequest")
 		return
 	}
-	session := &fakeSession{name: payload.Name, parents: payload.Parents}
+	session := &fakeSession{name: payload.Name, parents: f.normalizeParents(payload.Parents)}
 	if existingID != "" {
 		file, ok := f.files[existingID]
 		if !ok {

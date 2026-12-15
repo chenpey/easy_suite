@@ -9,7 +9,12 @@ import (
 	"sync"
 )
 
-// rootCacheKey is the cache slot of the canonical My Drive root folder ID.
+// rootAlias is Drive's literal root folder alias. Under the drive.file scope
+// GET /files/root answers 404, but list/create calls still accept the alias as
+// a parent and normalise it to the canonical root ID in responses.
+const rootAlias = "root"
+
+// rootCacheKey is the cache slot of the resolved My Drive root folder ID.
 const rootCacheKey = "abs:/"
 
 // FolderClient is the minimal Drive surface folder resolution needs. Both
@@ -103,11 +108,11 @@ func (r *PathResolver) EnsureParentDirs(stopCtx, forceCtx context.Context, rootF
 	if r.client == nil {
 		return "", false, errors.New("drive: PathResolver requires a folder client")
 	}
-	if rootFolderID == "" || rootFolderID == "root" {
-		// The literal "root" alias is never used as a parent folder ID: the
-		// canonical My Drive ID must be resolved once per run by ResolveDir.
-		return "", false, fmt.Errorf("drive: EnsureParentDirs requires the canonical root folder ID, got %q", rootFolderID)
+	if rootFolderID == "" {
+		return "", false, errors.New("drive: EnsureParentDirs requires a root folder ID")
 	}
+	// rootAlias is accepted as the My Drive anchor when the drive.file scope
+	// refuses GET /files/root; children below it still resolve to canonical IDs.
 	dir := path.Dir(path.Clean("/" + strings.TrimPrefix(strings.TrimSpace(relSlashPath), "/")))
 	dir = strings.TrimPrefix(dir, "/")
 	if dir == "" || dir == "." {
@@ -153,8 +158,9 @@ func (r *PathResolver) EnsureParentDirs(stopCtx, forceCtx context.Context, rootF
 	return parentID, true, nil
 }
 
-// rootFolderID resolves and caches the canonical My Drive root folder ID. The
-// "root" alias is only accepted as a lookup key, never as a parent ID.
+// rootFolderID resolves and caches the My Drive root folder ID. A readable
+// root returns its canonical ID; when Drive hides root metadata (404 under the
+// drive.file scope) the literal root alias is used as the parent anchor instead.
 func (r *PathResolver) rootFolderID(stopCtx, forceCtx context.Context) (string, error) {
 	if cached, ok := r.lookup(rootCacheKey); ok {
 		return cached, nil
@@ -162,11 +168,15 @@ func (r *PathResolver) rootFolderID(stopCtx, forceCtx context.Context) (string, 
 	if stopCtx.Err() != nil {
 		return "", ErrOperationInterrupted
 	}
-	root, err := r.client.GetFile(stopCtx, forceCtx, "root")
+	root, err := r.client.GetFile(stopCtx, forceCtx, rootAlias)
 	if err != nil {
 		return "", err
 	}
-	if root == nil || root.ID == "" || root.ID == "root" {
+	if root == nil {
+		r.store(rootCacheKey, rootAlias)
+		return rootAlias, nil
+	}
+	if root.ID == "" || root.ID == rootAlias {
 		return "", errors.New("drive: My Drive root folder ID is unavailable")
 	}
 	r.store(rootCacheKey, root.ID)

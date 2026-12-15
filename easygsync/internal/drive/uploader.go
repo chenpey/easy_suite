@@ -73,7 +73,7 @@ type UploadRequest struct {
 	JobName        string
 	RelPath        string // '/'-normalised path; the archive name for snapshots
 	LocalAbsPath   string
-	ParentFolderID string // canonical folder ID from PathResolver (the resolved root.ID for remote_dir="/")
+	ParentFolderID string // folder ID from PathResolver (canonical ID, or the root alias when drive.file hides root metadata)
 	RemoteName     string // target file name in Drive
 	ExistingFileID string // non-empty updates that file (PATCH); empty creates (POST)
 	ChunkSizeBytes int64  // must be a positive multiple of 256KiB
@@ -147,7 +147,18 @@ func OwnsExpectedRemote(remote *RemoteFile, remoteName, parentFolderID string) b
 		!remote.Trashed &&
 		remote.MimeType != FolderMimeType &&
 		remote.Name == remoteName &&
-		slices.Contains(remote.Parents, parentFolderID)
+		parentMatches(remote.Parents, parentFolderID)
+}
+
+// parentMatches compares a remote file's parents with an expected parent.
+// Drive responses always carry the canonical parent ID, so a file created under
+// the rootAlias anchor (drive.file cannot read root metadata) reports the
+// canonical root ID instead of the alias; any non-empty parent matches it.
+func parentMatches(parents []string, parentID string) bool {
+	if slices.Contains(parents, parentID) {
+		return true
+	}
+	return parentID == rootAlias && len(parents) > 0
 }
 
 // matchesExpectedRemote applies MatchesExpectedRemote to an upload request.

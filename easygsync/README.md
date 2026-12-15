@@ -97,7 +97,7 @@ gsync run
 | `1` | 运行时错误 | 网络/IO 重试耗尽、状态库异常或服务操作失败 |
 | `2` | 配置或参数错误 | `config.toml` 校验未通过、未知 `--job` 或无效参数 |
 | `3` | 熔断触发 | `sync` 计划删除数或比例达到安全阈值，中止写入保护云端数据 |
-| `4` | 认证或凭证错误 | 未登录、令牌失效或无头环境缺少 `GSYNC_MASTER_KEY` |
+| `4` | 认证或凭证错误 | 未登录、令牌失效、无头环境缺少 `GSYNC_MASTER_KEY`，或 OAuth 客户端所在 Google Cloud 项目未启用 Google Drive API（`403 accessNotConfigured`） |
 | `6` | 进程锁冲突 | 已有另一个 `gsync` 备份进程正在运行，本次安全跳过 |
 | `130` / `143` | 信号中断 | 收到 `SIGINT`(130) / `SIGTERM`(143)，完成当前分片断点落盘后安全退出 |
 
@@ -193,6 +193,8 @@ exclude = ["*.log"]
 - 运行与错误日志自动脱敏后同步输出到 `stderr` 与 `<数据目录>/logs/gsync.log`（可通过 `gsync status` 的 `log file:` 行查看精确路径）。
 - 日志采用纯文本格式，支持直接 `tail -f` / `grep` 查看；单文件达到 5 MiB 自动轮转为 `gsync.log.1` ~ `gsync.log.3`（总上限约 20 MiB），Unix 下目录权限 `0700`、日志文件与轮转锁权限 `0600`。
 - 需要详细排障信息时，设置 `GSYNC_LOG_LEVEL=debug` 运行即可；清理历史日志只需删除 `<数据目录>/logs/` 目录。
+- 若报 `HTTP 403 (accessNotConfigured)`，说明当前 `credentials.json`（或内置凭据）所在的 Google Cloud 项目未启用 **Google Drive API**：按报错消息中的链接在 Cloud Console 启用后等待几分钟重试即可。
+- 仅申请 `drive.file` 权限时，Drive 会以 `404` 拒绝 `GET /files/root`，gsync 会自动回退到 `root` 别名作为 My Drive 根目录锚点（仅能识别由本应用创建的目录与文件）。
 
 ## 从源码构建
 

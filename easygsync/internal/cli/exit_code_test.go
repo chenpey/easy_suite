@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"testing"
@@ -29,6 +30,7 @@ func TestExitCodeTable(t *testing.T) {
 		{"revoked grant", auth.ErrAuthExpired, exitAuth},
 		{"401 after refresh", drive.ErrUnauthorized, exitAuth},
 		{"401 after refresh wins over circuit breaker", errors.Join(engine.ErrCircuitBreakerTripped, drive.ErrUnauthorized), exitAuth},
+		{"drive api disabled", fmt.Errorf("drive: create folder: %w", drive.ErrAccessNotConfigured), exitAuth},
 		{"missing client id", auth.ErrMissingClientID, exitAuth},
 		{"circuit breaker", engine.ErrCircuitBreakerTripped, exitCircuitBreaker},
 		{"unknown job", engine.ErrJobNotFound, exitConfig},
