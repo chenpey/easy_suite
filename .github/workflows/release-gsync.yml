@@ -1,0 +1,95 @@
+name: Release gsync
+
+on:
+  push:
+    tags:
+      - "gsync-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: easygsync
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: easygsync/go.sum
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Build binaries
+        env:
+          GSYNC_CLIENT_ID: ${{ secrets.GSYNC_CLIENT_ID }}
+          GSYNC_CLIENT_SECRET: ${{ secrets.GSYNC_CLIENT_SECRET }}
+          # The tag `gsync-v*` is the version stamped into `gsync status`.
+          GSYNC_VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ldflags="-s -w -X github.com/chenpey/easy_suite/easygsync/internal/cli.version=${GSYNC_VERSION}"
+          if [[ -n "${GSYNC_CLIENT_ID}" ]]; then
+            ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientID=${GSYNC_CLIENT_ID}"
+          fi
+          if [[ -n "${GSYNC_CLIENT_SECRET}" ]]; then
+            ldflags+=" -X github.com/chenpey/easy_suite/easygsync/internal/auth.DefaultClientSecret=${GSYNC_CLIENT_SECRET}"
+          fi
+
+          mkdir -p dist
+          targets=(
+            "darwin arm64 "
+            "darwin amd64 "
+            "linux amd64 "
+            "linux arm64 "
+            "windows amd64 .exe"
+          )
+          for target in "${targets[@]}"; do
+            read -r goos goarch ext <<< "${target}"
+            out="dist/gsync-${goos}-${goarch}${ext}"
+            echo "building ${out}"
+            CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+              go build -trimpath -ldflags "${ldflags}" -o "${out}" ./cmd/gsync
+          done
+
+          test "$(find dist -maxdepth 1 -name 'gsync-*' -type f | wc -l | tr -d ' ')" = "5"
+          (cd dist && sha256sum gsync-* > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        if: ${{ !startsWith(github.ref, 'refs/tags/gsync-v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsync-binaries
+          path: easygsync/dist/
+
+      - name: Publish release
+        if: ${{ startsWith(github.ref, 'refs/tags/gsync-v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --verify-tag \
+              --title "gsync ${GITHUB_REF_NAME#gsync-v}" \
+              --notes "gsync release ${GITHUB_REF_NAME#gsync-v}"
+          fi

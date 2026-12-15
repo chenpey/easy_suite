@@ -1,0 +1,21 @@
+# Build output
+bin/
+dist/
+
+# Go test binaries and coverage
+*.test
+*.out
+
+# macOS metadata
+.DS_Store
+
+# Runtime artifacts that carry credentials or local state: never commit them.
+# credentials.json holds the OAuth client secret, token.enc the encrypted grant,
+# state.db* the per-file mirror state, config.toml the operator's paths.
+credentials.json
+token.enc
+state.db
+state.db-wal
+state.db-shm
+config.toml
+*.tar.zst

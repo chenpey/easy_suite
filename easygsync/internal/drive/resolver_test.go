@@ -1,0 +1,185 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestPathResolverRootCanonicalID(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("root alias resolves to the canonical ID and is cached", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+
+		rootID, found, err := resolver.ResolveDir(ctx, ctx, "/", false)
+		if err != nil {
+			t.Fatalf("ResolveDir(/) error = %v", err)
+		}
+		if !found || rootID != fakeRootID {
+			t.Fatalf("ResolveDir(/) = (%q, %v), want (%q, true)", rootID, found, fakeRootID)
+		}
+		secondID, found, err := resolver.ResolveDir(ctx, ctx, "/", false)
+		if err != nil || !found || secondID != fakeRootID {
+			t.Fatalf("second ResolveDir(/) = (%q, %v, %v)", secondID, found, err)
+		}
+		if got := fake.countRequests("GET", "/drive/v3/files/root"); got != 1 {
+			t.Fatalf("GET files/root requests = %d, want 1 (second call served from cache)", got)
+		}
+
+		// A top-level file needs no folder walk at all.
+		parentID, found, err := resolver.EnsureParentDirs(ctx, ctx, rootID, "a.txt", false)
+		if err != nil || !found || parentID != fakeRootID {
+			t.Fatalf("EnsureParentDirs(a.txt) = (%q, %v, %v)", parentID, found, err)
+		}
+		if got := fake.countRequests("POST", "/drive/v3/files"); got != 0 {
+			t.Fatalf("folder POST requests = %d, want 0", got)
+		}
+	})
+
+	t.Run("nested remote_dir is created under the canonical root", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+
+		workID, found, err := resolver.ResolveDir(ctx, ctx, "/Backups/Work", true)
+		if err != nil || !found {
+			t.Fatalf("ResolveDir(/Backups/Work) = (%q, %v, %v)", workID, found, err)
+		}
+		backups := fake.filesIn(fakeRootID)
+		if len(backups) != 1 || backups[0].Name != "Backups" {
+			t.Fatalf("root children = %+v, want one Backups folder", backups)
+		}
+		work := fake.filesIn(backups[0].ID)
+		if len(work) != 1 || work[0].Name != "Work" || work[0].ID != workID {
+			t.Fatalf("Backups children = %+v, want Work folder %q", work, workID)
+		}
+
+		requests := len(fake.requestsSnapshot())
+		if _, _, err := resolver.ResolveDir(ctx, ctx, "/Backups/Work", true); err != nil {
+			t.Fatalf("second ResolveDir error = %v", err)
+		}
+
+		// Directory segments below a configured remote_dir are resolved from
+		// the canonical root and cached across calls.
+		subID, found, err := resolver.EnsureParentDirs(ctx, ctx, workID, "sub/deep/file.txt", true)
+		if err != nil || !found {
+			t.Fatalf("EnsureParentDirs(sub/deep/file.txt) = (%q, %v, %v)", subID, found, err)
+		}
+		requests = len(fake.requestsSnapshot())
+		if _, _, err := resolver.EnsureParentDirs(ctx, ctx, workID, "sub/deep/other.txt", true); err != nil {
+			t.Fatalf("second EnsureParentDirs error = %v", err)
+		}
+		if got := len(fake.requestsSnapshot()); got != requests {
+			t.Fatalf("EnsureParentDirs issued %d extra requests, want 0 (cache)", got-requests)
+		}
+		if got := fake.countRequests("POST", "/drive/v3/files"); got != 4 {
+			t.Fatalf("folder POST requests = %d, want 4", got)
+		}
+	})
+
+	t.Run("createMissing false reports missing directories without writing", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+
+		folderID, found, err := resolver.ResolveDir(ctx, ctx, "/Backups/Work", false)
+		if err != nil {
+			t.Fatalf("ResolveDir error = %v", err)
+		}
+		if found || folderID != "" {
+			t.Fatalf("ResolveDir = (%q, %v), want (\"\", false)", folderID, found)
+		}
+		if _, found, err := resolver.EnsureParentDirs(ctx, ctx, fakeRootID, "sub/a.txt", false); err != nil || found {
+			t.Fatalf("EnsureParentDirs = (%v, %v), want found=false", found, err)
+		}
+		if got := fake.countRequests("POST", "/drive/v3/files"); got != 0 {
+			t.Fatalf("folder POST requests = %d, want 0", got)
+		}
+	})
+
+	t.Run("literal root alias is rejected as a parent ID", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+		if _, _, err := resolver.EnsureParentDirs(ctx, ctx, "root", "sub/a.txt", true); err == nil {
+			t.Fatal("EnsureParentDirs with the \"root\" alias returned nil error")
+		}
+	})
+
+	t.Run("Reset forces a fresh lookup", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+		rootID, _, err := resolver.ResolveDir(ctx, ctx, "/Backups", true)
+		if err != nil {
+			t.Fatalf("ResolveDir error = %v", err)
+		}
+		resolver.Reset()
+		again, _, err := resolver.ResolveDir(ctx, ctx, "/Backups", false)
+		if err != nil {
+			t.Fatalf("ResolveDir after Reset error = %v", err)
+		}
+		if again != rootID {
+			t.Fatalf("ResolveDir after Reset = %q, want %q", again, rootID)
+		}
+	})
+
+	t.Run("stopCtx is honoured before any request", func(t *testing.T) {
+		fake := newFakeDrive(t)
+		client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+		resolver := NewPathResolver(client)
+		stopCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, _, err := resolver.ResolveDir(stopCtx, ctx, "/Backups", true); !errors.Is(err, ErrOperationInterrupted) {
+			t.Fatalf("ResolveDir error = %v, want ErrOperationInterrupted", err)
+		}
+		if got := len(fake.requestsSnapshot()); got != 0 {
+			t.Fatalf("HTTP requests = %d, want 0", got)
+		}
+	})
+}
+
+// TestPathResolverRelativeCacheIsRootScoped covers the cache key: subdirectories
+// resolved below one remote_dir root must never be reused for another root.
+func TestPathResolverRelativeCacheIsRootScoped(t *testing.T) {
+	fake := newFakeDrive(t)
+	client := testClient(fake, testTokens(), fastRetryPolicyMust(t))
+	resolver := NewPathResolver(client)
+	ctx := context.Background()
+
+	rootA, found, err := resolver.ResolveDir(ctx, ctx, "/A", true)
+	if err != nil || !found {
+		t.Fatalf("ResolveDir(/A) = (%q, %v, %v)", rootA, found, err)
+	}
+	rootB, found, err := resolver.ResolveDir(ctx, ctx, "/B", true)
+	if err != nil || !found {
+		t.Fatalf("ResolveDir(/B) = (%q, %v, %v)", rootB, found, err)
+	}
+	if rootA == rootB {
+		t.Fatalf("both remote_dir roots resolved to %q", rootA)
+	}
+
+	subA, found, err := resolver.EnsureParentDirs(ctx, ctx, rootA, "sub/file.txt", true)
+	if err != nil || !found {
+		t.Fatalf("EnsureParentDirs below /A = (%q, %v, %v)", subA, found, err)
+	}
+	subB, found, err := resolver.EnsureParentDirs(ctx, ctx, rootB, "sub/file.txt", true)
+	if err != nil || !found {
+		t.Fatalf("EnsureParentDirs below /B = (%q, %v, %v)", subB, found, err)
+	}
+	if subA == subB {
+		t.Fatalf("the relative cache key is not scoped to the root: both subdirectories resolved to %q", subA)
+	}
+
+	inA := fake.filesIn(rootA)
+	if len(inA) != 1 || inA[0].Name != "sub" || inA[0].ID != subA {
+		t.Fatalf("children of /A = %+v, want the sub folder %q", inA, subA)
+	}
+	inB := fake.filesIn(rootB)
+	if len(inB) != 1 || inB[0].Name != "sub" || inB[0].ID != subB {
+		t.Fatalf("children of /B = %+v, want the sub folder %q", inB, subB)
+	}
+}
