@@ -198,6 +198,7 @@ gsync service uninstall               # 卸载系统后台服务
 
 通过 `Makefile` 或 GitHub Actions 使用 `CGO_ENABLED=0` 一键产出三端无依赖单文件：
 
-* **macOS**：`gsync-darwin-arm64`（Apple Silicon）、`gsync-darwin-amd64`（Intel）
+* **macOS**：`gsync-darwin-arm64`（Apple Silicon；不再分发 Intel `amd64` 产物）
 * **Linux (Debian / Ubuntu)**：`gsync-linux-amd64`、`gsync-linux-arm64`
 * **Windows**：`gsync-windows-amd64.exe`
+* **安装器**：`install.sh` 随 Release 一同发布，`curl -fsSL .../releases/latest/download/install.sh | sh` 即把二进制与配置按同一隐藏目录（默认 `~/.gsync`）装好并写入 PATH（`.github/workflows/release-gsync.yml` 构建后 `install -m 0755 install.sh dist/`）

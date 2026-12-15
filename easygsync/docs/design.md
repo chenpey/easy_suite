@@ -664,16 +664,21 @@ easy_suite/
   - `test`：`go test -race -count=1 ./...`（或在无 race 平台回退 `go test -count=1 ./...`）
   - `lint`：检查 `gofmt -l .` 为空 + `go vet ./...`
   - `clean`：清理 `bin/` 与 `dist/`
-  - `build-all`：`CGO_ENABLED=0` 依次交叉编译产齐 5 个目标至 `dist/`：
+  - `build-all`：`CGO_ENABLED=0` 依次交叉编译产齐 4 个目标至 `dist/`（Apple Silicon 以外的 darwin 架构不再分发）：
     - `gsync-darwin-arm64`
-    - `gsync-darwin-amd64`
     - `gsync-linux-amd64`
     - `gsync-linux-arm64`
     - `gsync-windows-amd64.exe`
 - **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录，与现有 `release-easymac.yml` 同级）：
   - 触发：`push.tags: ["gsync-v*"]` 与 `workflow_dispatch`
   - `defaults.run.working-directory: easygsync`
-  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 5 个产物（可选注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`）→ 生成 `SHA256SUMS.txt` → 上传 Release 资产。
+  - 步骤：检出 → 安装 Go 1.23+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（可选注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`）→ `sh -n install.sh` 并把 `install.sh`（`0755`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
+- **`easygsync/install.sh`**（随 Release 发布的一键安装器，POSIX sh）：
+  - 平台探测：`Darwin` 仅 `arm64`（Intel 直接报错退出），`Linux` 支持 `amd64`/`arm64`；其他 OS 指向 Release 页面的 Windows 产物。
+  - 下载 `gsync-<os>-<arch>` 与 `SHA256SUMS.txt`（默认 `releases/latest/download`，`GSYNC_VERSION` 可指定标签）→ 用 `sha256sum`/`shasum` 校验 → `install -m 0755` 到 `$GSYNC_HOME/bin/gsync`（默认 `~/.gsync`），macOS 去掉 `com.apple.quarantine`。
+  - 以 `GSYNC_CONFIG_DIR=GSYNC_DATA_DIR=$GSYNC_HOME` 执行一次 `gsync init` 生成 `config.toml`（已存在则保留），因此二进制、配置、`state.db`、`token.enc` 全在同一隐藏目录。
+  - 向 `~/.zshrc`（bash 为 `~/.bash_profile`/`~/.bashrc`，其他为 `~/.profile`）追加带 `# >>> gsync >>>` 标记的 `GSYNC_CONFIG_DIR`/`GSYNC_DATA_DIR`/`PATH` 三行，幂等；`GSYNC_NO_PROFILE=1` 可跳过。
+  - 重跑即升级：保留配置、凭证与 `state.db`；结束时打印二进制/配置/凭证位置与下一步命令。
 
 ---
 
@@ -1196,7 +1201,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | **2. 真实 Google Drive v3 Resumable 分片上传、`308 Range`、MD5 校验与回收站软删除** | 无真实 `googleapis.com` 连通与云端配额 | 准备 20MB 测试文件（跨 3 个 8MB 分片）→ `gsync run` 上传中按一次 `Ctrl-C` 验证分片边界停机 → 再运行 `gsync run` 验证续传成功并在 Drive 网页版核对文件完整 → 删除本地测试文件开启 `delete_extra=true` 再跑，确认云端文件进入回收站而非永久消失 |
 | **3. Linux Secret Service 与 Windows Credential Manager 原生钥匙串** | 开发机为 macOS arm64，缺少 Linux 桌面 D-Bus 与 Windows 环境 | 在 Ubuntu Desktop 与 Windows 11 分别执行 `gsync login` + `gsync status` 确认 `backend=keyring`；在无桌面 Ubuntu Server SSH 会话中设 `GSYNC_MASTER_KEY` 执行 `gsync login`，确认自动降级生成 `0600` 的 `token.enc` |
 | **4. 真实系统服务注册、开机自启与 Windows 实机验证（`launchd` / `systemd` / Windows `schtasks` & SCM）** | 离线单测使用 Fake `ServiceManager` 或注入 `GOOS`，避免污染宿主机服务且无 Windows 实机 | 1) **macOS / Linux**：分别执行 `gsync service install` → `launchctl list` / `systemctl --user status gsync` 确认运行 → `gsync service uninstall` 确认清理干净；<br>2) **Windows 实机必测**：① 执行 `gsync.exe service install` 确认确定性退出码 `1`、零 SCM 服务创建（`sc query gsync` 返回不存在）且 stderr 输出清晰的 `schtasks` 与用户账户 SCM 替代指引；② 按指引执行 `schtasks /Create ...` 确认登录态自启的 `gsync.exe daemon` 能正常读取 `%APPDATA%\gsync\config.toml` 与 Windows Credential Manager；③ 可选以当前用户账户手动执行 `sc create gsync binPath= "\"<path>\" daemon" obj= "<DOMAIN>\<User>"` → `sc start gsync` → `sc query gsync` 确认状态为 `RUNNING`（无 30s Error 1053，验证 `RunInteractiveOrService` SCM 握手）→ `sc stop gsync` 确认优雅停机 → `gsync.exe service uninstall` 清理 |
-| **5. Linux / Windows / Intel macOS 实机二进制运行与默认模板冒烟** | 交叉编译仅验证可编译，未在目标 OS 实机启动 | 将 `make build-all` 产物拷贝至对应平台执行 `gsync init`（重点确认 Windows 实机生成的 `config.toml` 绝对路径直接通过 `config.Load`）与 `gsync status`（验证 Windows 盘符路径 `file:///C:/.../state.db?_pragma=...` 打开 SQLite 正常无 `invalid uri authority`）冒烟确认无动态库依赖报错且退出码为 `0` |
+| **5. Linux / Windows 实机二进制运行与默认模板冒烟** | 交叉编译仅验证可编译，未在目标 OS 实机启动 | 将 `make build-all` 产物拷贝至对应平台执行 `gsync init`（重点确认 Windows 实机生成的 `config.toml` 绝对路径直接通过 `config.Load`）与 `gsync status`（验证 Windows 盘符路径 `file:///C:/.../state.db?_pragma=...` 打开 SQLite 正常无 `invalid uri authority`）冒烟确认无动态库依赖报错且退出码为 `0` |
 
 ---
 

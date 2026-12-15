@@ -55,7 +55,6 @@ jobs:
           mkdir -p dist
           targets=(
             "darwin arm64 "
-            "darwin amd64 "
             "linux amd64 "
             "linux arm64 "
             "windows amd64 .exe"
@@ -68,7 +67,12 @@ jobs:
               go build -trimpath -ldflags "${ldflags}" -o "${out}" ./cmd/gsync
           done
 
-          test "$(find dist -maxdepth 1 -name 'gsync-*' -type f | wc -l | tr -d ' ')" = "5"
+          test "$(find dist -maxdepth 1 -name 'gsync-*' -type f | wc -l | tr -d ' ')" = "4"
+
+          # The installer ships with the release so the one-liner can fetch it
+          # from .../releases/latest/download/install.sh.
+          sh -n install.sh
+          install -m 0755 install.sh dist/install.sh
           (cd dist && sha256sum gsync-* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 

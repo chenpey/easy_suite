@@ -26,7 +26,7 @@ golang.org/x/crypto、golang.org/x/term），无 CGO。
 
 ```sh
 make build       # 本机产物 bin/gsync（-ldflags 注入 git describe 得到的版本号）
-make build-all   # 交叉编译 dist/ 下 5 个产物
+make build-all   # 交叉编译 dist/ 下 4 个产物
 make test        # go test -race -count=1 ./...（-race 不可用时直接失败，不自动降级）
 make test-norace # 无 race 支持的环境显式使用：go test -count=1 ./...
 make lint        # test -z "$(gofmt -l .)" && go vet ./...
@@ -37,7 +37,6 @@ make clean       # 清理 bin/ 与 dist/
 
 ```
 dist/gsync-darwin-arm64
-dist/gsync-darwin-amd64
 dist/gsync-linux-amd64
 dist/gsync-linux-arm64
 dist/gsync-windows-amd64.exe
@@ -53,26 +52,70 @@ CGO_ENABLED=0 go build -trimpath \
 ```
 
 仓库根 `.github/workflows/release-gsync.yml` 在推送 `gsync-v*` 标签时执行门禁
-（`gofmt` / `go vet` / `go test`）并发布 5 个产物与 `SHA256SUMS.txt`。
+（`gofmt` / `go vet` / `go test`）并发布 4 个产物 + `install.sh` + `SHA256SUMS.txt`。
 
 ## 安装与首次使用
 
+### 一键安装（macOS Apple Silicon / Linux）
+
 ```sh
-# 1. 放置 OAuth 桌面客户端凭据（Google Cloud Console 下载的 JSON）
-cp ~/Downloads/client_secret_*.json "<配置目录>/credentials.json"
-
-# 2. 生成配置模板
-./gsync init
-
-# 3. 编辑 config.toml 里的 local_dir / remote_dir
-
-# 4. 授权
-./gsync login
-
-# 5. 先演习，再真正备份
-./gsync run --dry-run
-./gsync run
+curl -fsSL https://github.com/chenpey/easy_suite/releases/latest/download/install.sh | sh
 ```
+
+脚本只做三件事：把校验过的二进制放到 `~/.gsync/bin/gsync`（`0755`，macOS 自动去掉隔离
+属性）、在同一个隐藏目录 `~/.gsync` 生成 `config.toml`、并在 shell 配置里追加一段带标记
+的配置（`~/.zshrc`，bash 为 `~/.bash_profile` / `~/.bashrc`）：
+
+```sh
+export GSYNC_CONFIG_DIR="$HOME/.gsync"
+export GSYNC_DATA_DIR="$HOME/.gsync"
+export PATH="$HOME/.gsync/bin:$PATH"
+```
+
+新开一个终端（或 `. ~/.zshrc`）后，任意目录都能直接用 `gsync`。重跑脚本即升级二进制，
+`config.toml`、`credentials.json`、`state.db` 不会被覆盖。可调变量：`GSYNC_HOME`（安装目
+录）、`GSYNC_VERSION`（指定标签，默认 latest）、`GSYNC_NO_PROFILE=1`（不改 shell 配置）。
+
+macOS 的 Intel 产物已停止发布，脚本在 `x86_64` 上会直接报错。
+
+### 手动安装（任一平台）
+
+从 Release 下载对应产物后自行放置；不设 `GSYNC_*` 环境变量时使用 OS 默认目录
+（见下表「平台目录」）。macOS 的下载产物没有执行位且未签名：
+
+```sh
+cd ~/Downloads
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+chmod +x gsync-darwin-arm64
+xattr -d com.apple.quarantine gsync-darwin-arm64 2>/dev/null || true
+sudo mv gsync-darwin-arm64 /usr/local/bin/gsync
+```
+
+若终端未被授予「完全磁盘访问」或对应文件夹权限，`local_dir` 里的文件会被扫成不可读：
+此时 `run` 会以退出码 `1` 结束并在日志与 `status` 中留下记录（不会删云端任何文件）。
+
+### 首次配置
+
+```sh
+# 一键安装的目录；不设 GSYNC_* 的手动安装改成下表的配置目录
+GSYNC_HOME="${GSYNC_HOME:-$HOME/.gsync}"
+
+# 1. 放置 OAuth 桌面客户端凭据（Google Cloud Console 下载的 JSON）
+cp ~/Downloads/client_secret_*.json "$GSYNC_HOME/credentials.json"
+
+# 2. 改配置里的 local_dir / remote_dir（一键安装已生成）
+"${EDITOR:-vi}" "$GSYNC_HOME/config.toml"
+
+# 3. 授权（回环 127.0.0.1 + PKCE，浏览器点一次同意）
+gsync login
+
+# 4. 先演习，再真正备份
+gsync run --dry-run
+gsync run
+```
+
+一键安装的 `GSYNC_HOME` 默认是 `~/.gsync`；不设 `GSYNC_*` 的手动安装需把上面几步里的
+`$GSYNC_HOME` 换成下表的配置目录。
 
 `init` 生成的模板可直接通过 `config.Load`（Windows 模板用单引号免转义的盘符路径
 如 `'D:\data\stock_kline'`）。
@@ -159,7 +202,8 @@ cp ~/Downloads/client_secret_*.json "<配置目录>/credentials.json"
 | Linux | `$XDG_CONFIG_HOME/gsync`（回退 `~/.config/gsync`） | `$XDG_DATA_HOME/gsync`（回退 `~/.local/share/gsync`） |
 | Windows | `%APPDATA%\gsync` | `%LOCALAPPDATA%\gsync`（回退 `%APPDATA%\gsync`） |
 
-`GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR` 非空时优先使用。
+`GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR` 非空时优先使用；一键安装脚本把两者都指向
+`~/.gsync`（二进制在 `~/.gsync/bin/`）。
 
 Linux 用户级服务需额外执行 `loginctl enable-linger $USER` 才能在未登录时自启，并把
 `GSYNC_MASTER_KEY` 写进 unit 的环境文件。`gsync service install` 注册的服务**不做
@@ -192,7 +236,7 @@ Manager），stderr 会给出两条可行替代方案：`schtasks /Create /TN "g
 | 2 | 真实 Drive v3 resumable 分片、`308 Range` 续传、MD5 校验与回收站软删除 | 20MB 测试文件跨 3 个 8MB 分片 → `gsync run` 中途 `Ctrl-C` → 再 `gsync run` 确认续传成功且网页版文件完整 → 删除本地文件并开 `delete_extra=true` 重跑，确认云端进回收站而非永久消失 |
 | 3 | Linux Secret Service 与 Windows Credential Manager 原生钥匙串 | Ubuntu Desktop / Windows 11 各执行 `gsync login` + `gsync status`，确认 `backend: keyring`；无桌面 Ubuntu Server 设 `GSYNC_MASTER_KEY` 后 `login`，确认降级生成 `0600` 的 `token.enc` |
 | 4 | 真实系统服务注册、开机自启与 Windows 实机 | macOS/Linux：`gsync service install` → `launchctl list` / `systemctl --user status gsync` → `gsync service uninstall`；Windows：`gsync.exe service install` 须退出码 1 且 `sc query gsync` 不存在，再按 stderr 指引验证 `schtasks` 登录自启可读到 `%APPDATA%\gsync\config.toml` 与 Credential Manager |
-| 5 | Linux / Windows / Intel macOS 实机二进制冒烟 | 把 `make build-all` 产物拷到目标平台执行 `gsync init`（重点确认 Windows 生成的绝对路径能直接通过 `config.Load`）与 `gsync status`（确认 `file:///C:/...?_pragma=...` 打开 SQLite 无 `invalid uri authority`），退出码均为 0 且无动态库依赖报错 |
+| 5 | Linux / Windows 实机二进制冒烟 | 把 `make build-all` 产物拷到目标平台执行 `gsync init`（重点确认 Windows 生成的绝对路径能直接通过 `config.Load`）与 `gsync status`（确认 `file:///C:/...?_pragma=...` 打开 SQLite 无 `invalid uri authority`），退出码均为 0 且无动态库依赖报错 |
 
 这三端的真实 Drive 协议细节（0 字节文件上传、`403` reason 枚举、`308` 省略
 `Range`、会话 `404/410`）同样只有离线 Fake 覆盖，实网第一次运行请先用
