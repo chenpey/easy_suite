@@ -31,9 +31,10 @@ irm https://github.com/chenpey/easy_suite/releases/latest/download/install.ps1 |
 一键安装脚本会完成以下操作：
 1. 下载对应平台二进制并校验 `SHA256SUMS.txt`（macOS 自动移除隔离属性）。
 2. 将二进制安装至 `~/.gsync/bin/gsync`（Windows 为 `%USERPROFILE%\.gsync\bin\gsync.exe`），并在同一隐藏目录下生成初始 `config.toml`。
-3. 幂等配置用户 `PATH` 及 `GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR`（macOS/Linux 写入对应 shell profile，Windows 写入 `HKCU\Environment`），新开终端即可全局使用 `gsync`。
+3. 若检测到已注册的后台服务（macOS LaunchAgent / Linux `systemd --user`），自动用新二进制替换并重启该服务；尚未安装服务时保持可选，不主动注册。
+4. 幂等配置用户 `PATH` 及 `GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR`（macOS/Linux 写入对应 shell profile，Windows 写入 `HKCU\Environment`），新开终端即可全局使用 `gsync`。
 
-再次执行安装脚本可原地升级二进制，保留已有的 `config.toml`、`credentials.json` 与 `state.db`。支持通过环境变量自定义行为：
+再次执行安装脚本可原地升级二进制并同步更新已安装的后台服务，保留已有的 `config.toml`、`credentials.json` 与 `state.db`。支持通过环境变量自定义行为：
 
 - `GSYNC_HOME`：自定义安装与数据根目录（默认 `~/.gsync` 或 `%USERPROFILE%\.gsync`）
 - `GSYNC_VERSION`：指定安装版本标签（默认 `latest`）
@@ -86,8 +87,8 @@ gsync run
 | `gsync run [--job <name>] [--dry-run]` | 立即执行一次备份任务（可按名称筛选单个 Job 或开启演习模式） |
 | `gsync daemon [--dry-run]` | 按配置周期与时间窗常驻调度，统一适配交互终端与各平台系统服务 |
 | `gsync status` | 离线只读查看版本号、登录状态、配置/数据/日志/锁路径及各 Job 统计 |
-| `gsync service install` | 校验配置后注册并启动用户级后台服务（macOS LaunchAgent / Linux `systemd --user`） |
-| `gsync service uninstall` | 停止并卸载系统后台服务，保留配置文件、状态库与凭证 |
+| `gsync service install` | 校验配置后注册并启动用户级后台服务（macOS LaunchAgent / Linux `systemd --user`）；若服务已存在则先停止并替换旧注册，可直接用于升级服务 |
+| `gsync service uninstall` | 停止并卸载系统后台服务（幂等：已卸载或 plist/unit 丢失但任务仍加载时也会按 label 清理），保留配置文件、状态库与凭证 |
 
 ### 退出码
 
@@ -177,8 +178,8 @@ exclude = ["*.log"]
 
 ### 后台自启
 
-- **macOS**：执行 `gsync service install` 注册为当前用户的 LaunchAgent。
-- **Linux**：执行 `gsync service install` 注册为 `systemd --user` 服务；如需开机未登录时自启，执行 `loginctl enable-linger $USER`，无头环境可在 systemd unit 环境文件中配置 `GSYNC_MASTER_KEY`。如需崩溃自愈，可在 unit 中添加 `Restart=on-failure`。
+- **macOS**：执行 `gsync service install` 注册为当前用户的 LaunchAgent。升级二进制后可重新执行 `gsync service install`（或重跑一键安装脚本）原子替换并重启服务；即使 plist 已丢失但 launchd 任务仍加载，也会按 label 清理后重新注册。
+- **Linux**：执行 `gsync service install` 注册为 `systemd --user` 服务；如需开机未登录时自启，执行 `loginctl enable-linger $USER`，无头环境可在 systemd unit 环境文件中配置 `GSYNC_MASTER_KEY`。如需崩溃自愈，可在 unit 中添加 `Restart=on-failure`。升级二进制后同样可重跑 `gsync service install` 或一键安装脚本刷新服务。
 - **Windows**：推荐使用任务计划程序以当前用户会话登录自启（可正常访问用户配置与 Credential Manager）：
   ```powershell
   schtasks /Create /TN "gsync" /TR "\"%USERPROFILE%\.gsync\bin\gsync.exe\" daemon" /SC ONLOGON /RL LIMITED

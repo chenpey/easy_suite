@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -136,6 +137,27 @@ func (f *fakeService) Platform() string { return "fake" }
 
 func (f *fakeService) Status() (service.Status, error) { return service.StatusStopped, nil }
 
+// fakeRemover records the platform pre-cleanup calls made by Install/Uninstall
+// so tests never touch the host service manager.
+type fakeRemover struct {
+	mu      sync.Mutex
+	removes int
+	err     error
+}
+
+func (r *fakeRemover) Remove() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removes++
+	return r.err
+}
+
+func (r *fakeRemover) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.removes
+}
+
 // recorder captures what the manager handed to kardianos/service.
 type recorder struct {
 	mu     sync.Mutex
@@ -193,6 +215,8 @@ func TestKardianosServiceConfigAndWindowsGuard(t *testing.T) {
 			manager := NewKardianosManager(goos, stdout, stderr)
 			record := &recorder{fake: &fakeService{}}
 			manager.newService = record.newService
+			remover := &fakeRemover{}
+			manager.platform = remover
 			layout := testLayout(t)
 
 			if err := manager.Install(layout); err != nil {
@@ -223,12 +247,17 @@ func TestKardianosServiceConfigAndWindowsGuard(t *testing.T) {
 			if goos == "linux" && !strings.Contains(stdout.String(), "loginctl enable-linger") {
 				t.Fatalf("linux install did not hint loginctl enable-linger:\n%s", stdout.String())
 			}
+			if got := remover.count(); got != 1 {
+				t.Fatalf("platform removals during install = %d, want 1", got)
+			}
 
+			uninstallRemover := &fakeRemover{}
+			manager.platform = uninstallRemover
 			if err := manager.Uninstall(); err != nil {
 				t.Fatalf("Uninstall on %s: %v", goos, err)
 			}
-			if record.fake.uninstalls != 1 {
-				t.Fatalf("uninstalls = %d, want 1", record.fake.uninstalls)
+			if got := uninstallRemover.count(); got != 1 {
+				t.Fatalf("platform removals during uninstall = %d, want 1", got)
 			}
 		})
 	}
@@ -473,6 +502,7 @@ func TestServiceConfigDoesNotKeepAlive(t *testing.T) {
 			manager := NewKardianosManager(goos, stdout, &bytes.Buffer{})
 			record := &recorder{fake: &fakeService{}}
 			manager.newService = record.newService
+			manager.platform = &fakeRemover{}
 
 			if err := manager.Install(testLayout(t)); err != nil {
 				t.Fatalf("Install on %s: %v", goos, err)
@@ -508,6 +538,7 @@ func TestInstallRollsBackWhenStartFails(t *testing.T) {
 	record := &recorder{fake: fake}
 	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
 	manager.newService = record.newService
+	manager.platform = &fakeRemover{}
 
 	err := manager.Install(testLayout(t))
 	if !errors.Is(err, startErr) {
@@ -530,6 +561,7 @@ func TestInstallReportsRollbackFailure(t *testing.T) {
 	record := &recorder{fake: fake}
 	manager := NewKardianosManager("linux", &bytes.Buffer{}, &bytes.Buffer{})
 	manager.newService = record.newService
+	manager.platform = &fakeRemover{}
 
 	err := manager.Install(testLayout(t))
 	if !errors.Is(err, startErr) || !errors.Is(err, uninstallErr) {
@@ -607,4 +639,232 @@ func TestKardianosManagerSetLoggerIgnoresNil(t *testing.T) {
 	if manager.logger != before {
 		t.Fatal("SetLogger(nil) replaced the default logger")
 	}
+}
+
+// TestInstallReplacesExistingRegistration covers the upgrade path: installing
+// over an already-registered service must clean up the previous registration
+// first instead of failing with "Init already exists".
+func TestInstallReplacesExistingRegistration(t *testing.T) {
+	fake := &fakeService{}
+	record := &recorder{fake: fake}
+	remover := &fakeRemover{}
+	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
+	manager.newService = record.newService
+	manager.platform = remover
+
+	if err := manager.Install(testLayout(t)); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if got := remover.count(); got != 1 {
+		t.Fatalf("platform removals = %d, want 1 before reinstall", got)
+	}
+	if fake.installs != 1 || fake.starts != 1 {
+		t.Fatalf("installs = %d starts = %d, want 1 and 1", fake.installs, fake.starts)
+	}
+}
+
+// TestInstallReportsRemovalFailure stops the install when the previous
+// registration could not be removed, so a stale daemon is never left behind.
+func TestInstallReportsRemovalFailure(t *testing.T) {
+	removeErr := errors.New("launchctl bootout failed")
+	fake := &fakeService{}
+	record := &recorder{fake: fake}
+	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
+	manager.newService = record.newService
+	manager.platform = &fakeRemover{err: removeErr}
+
+	err := manager.Install(testLayout(t))
+	if !errors.Is(err, removeErr) {
+		t.Fatalf("Install error = %v, want the removal failure", err)
+	}
+	if fake.installs != 0 || fake.starts != 0 {
+		t.Fatalf("installs = %d starts = %d, want no attempt after a failed cleanup", fake.installs, fake.starts)
+	}
+}
+
+// fakeLaunchctl emulates launchd's label-based print/bootout/remove commands.
+type fakeLaunchctl struct {
+	loaded     bool
+	calls      []string
+	bootoutErr error
+	removeErr  error
+}
+
+func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
+	call := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, call)
+	if len(args) == 0 {
+		return "", nil
+	}
+	switch args[0] {
+	case "print":
+		if f.loaded {
+			return "state = running", nil
+		}
+		return "Could not find service", errors.New("exit status 113")
+	case "bootout":
+		if f.bootoutErr != nil {
+			return "Boot-out failed", f.bootoutErr
+		}
+		f.loaded = false
+		return "", nil
+	case "remove":
+		if f.removeErr != nil {
+			return "Remove failed", f.removeErr
+		}
+		f.loaded = false
+		return "", nil
+	}
+	return "", nil
+}
+
+func (f *fakeLaunchctl) hasCall(want string) bool {
+	for _, call := range f.calls {
+		if call == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDarwinRemoverCleansOrphanedLaunchdJob covers the stuck state where launchd
+// still has gsync loaded but its plist is already gone.
+func TestDarwinRemoverCleansOrphanedLaunchdJob(t *testing.T) {
+	const target = "gui/501/gsync"
+
+	t.Run("loaded job with missing plist", func(t *testing.T) {
+		fake := &fakeLaunchctl{loaded: true}
+		remover := &darwinRemover{
+			plistPath: filepath.Join(t.TempDir(), "gsync.plist"),
+			target:    target,
+			run:       fake.run,
+		}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if fake.loaded {
+			t.Fatal("launchd job is still loaded after Remove")
+		}
+		if !fake.hasCall("launchctl bootout " + target) {
+			t.Fatalf("calls = %v, want bootout by label", fake.calls)
+		}
+	})
+
+	t.Run("plist exists but job is not loaded", func(t *testing.T) {
+		plist := filepath.Join(t.TempDir(), "gsync.plist")
+		if err := os.WriteFile(plist, []byte("plist"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeLaunchctl{}
+		remover := &darwinRemover{plistPath: plist, target: target, run: fake.run}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("plist still exists after Remove (stat err = %v)", err)
+		}
+		if fake.hasCall("launchctl bootout " + target) {
+			t.Fatalf("calls = %v, must not bootout an unloaded job", fake.calls)
+		}
+	})
+
+	t.Run("bootout fails then label remove succeeds", func(t *testing.T) {
+		fake := &fakeLaunchctl{loaded: true, bootoutErr: errors.New("exit status 5")}
+		remover := &darwinRemover{
+			plistPath: filepath.Join(t.TempDir(), "gsync.plist"),
+			target:    target,
+			run:       fake.run,
+		}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if !fake.hasCall("launchctl remove gsync") {
+			t.Fatalf("calls = %v, want fallback to launchctl remove gsync", fake.calls)
+		}
+	})
+
+	t.Run("both stop commands fail while job stays loaded", func(t *testing.T) {
+		fake := &fakeLaunchctl{
+			loaded:     true,
+			bootoutErr: errors.New("exit status 5"),
+			removeErr:  errors.New("exit status 3"),
+		}
+		remover := &darwinRemover{
+			plistPath: filepath.Join(t.TempDir(), "gsync.plist"),
+			target:    target,
+			run:       fake.run,
+		}
+		if err := remover.Remove(); err == nil {
+			t.Fatal("Remove returned nil, want the stop failure")
+		}
+	})
+
+	t.Run("nothing installed is a no-op", func(t *testing.T) {
+		fake := &fakeLaunchctl{}
+		remover := &darwinRemover{
+			plistPath: filepath.Join(t.TempDir(), "gsync.plist"),
+			target:    target,
+			run:       fake.run,
+		}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+	})
+}
+
+// fakeSystemctl emulates the systemd --user commands used by linuxRemover.
+type fakeSystemctl struct {
+	calls      []string
+	disableErr error
+	reloadErr  error
+}
+
+func (f *fakeSystemctl) run(name string, args ...string) (string, error) {
+	call := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, call)
+	switch {
+	case strings.Contains(call, "disable"):
+		return "", f.disableErr
+	case strings.Contains(call, "daemon-reload"):
+		return "", f.reloadErr
+	}
+	return "", nil
+}
+
+// TestLinuxRemoverIsIdempotent covers the missing-unit path and the normal
+// cleanup path for systemd user units.
+func TestLinuxRemoverIsIdempotent(t *testing.T) {
+	t.Run("nothing installed", func(t *testing.T) {
+		fake := &fakeSystemctl{disableErr: errors.New("Unit gsync.service not loaded")}
+		remover := &linuxRemover{
+			unitPath: filepath.Join(t.TempDir(), "gsync.service"),
+			run:      fake.run,
+		}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		for _, call := range fake.calls {
+			if strings.Contains(call, "daemon-reload") {
+				t.Fatalf("calls = %v, must not reload without a unit", fake.calls)
+			}
+		}
+	})
+
+	t.Run("existing unit is removed and reloaded", func(t *testing.T) {
+		unit := filepath.Join(t.TempDir(), "gsync.service")
+		if err := os.WriteFile(unit, []byte("unit"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeSystemctl{}
+		remover := &linuxRemover{unitPath: unit, run: fake.run}
+		if err := remover.Remove(); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if _, err := os.Stat(unit); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unit file still exists after Remove (stat err = %v)", err)
+		}
+		if !strings.Contains(strings.Join(fake.calls, "\n"), "daemon-reload") {
+			t.Fatalf("calls = %v, want daemon-reload", fake.calls)
+		}
+	})
 }

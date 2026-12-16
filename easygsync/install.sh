@@ -13,7 +13,8 @@
 #   GSYNC_NO_PROFILE  set to 1 to skip the shell profile edit
 #
 # Re-running the script upgrades the binary and keeps config.toml, credentials
-# and state.db untouched.
+# and state.db untouched. If a gsync background service is already registered,
+# it is replaced and restarted against the new binary as part of the upgrade.
 
 set -eu
 
@@ -129,6 +130,33 @@ elif ! GSYNC_CONFIG_DIR="$home_dir" GSYNC_DATA_DIR="$home_dir" "$bin_path" init 
 	log "warning: '$bin_path init' failed; run it manually to create $home_dir/config.toml"
 fi
 
+# --- refresh an existing background service ------------------------------
+
+service_installed() {
+	if [ "$os" = "Darwin" ]; then
+		if [ -f "$HOME/Library/LaunchAgents/gsync.plist" ]; then return 0; fi
+		# A loaded launchd job whose plist was deleted still counts: the refreshed
+		# binary must repair that orphaned registration instead of ignoring it.
+		if command -v launchctl >/dev/null 2>&1 &&
+			launchctl print "gui/$(id -u)/gsync" >/dev/null 2>&1; then
+			return 0
+		fi
+		return 1
+	fi
+	if [ -f "$HOME/.config/systemd/user/gsync.service" ]; then return 0; fi
+	if command -v systemctl >/dev/null 2>&1 &&
+		systemctl --user is-active --quiet gsync.service >/dev/null 2>&1; then
+		return 0
+	fi
+	return 1
+}
+
+if service_installed; then
+	log "updating the existing background service"
+	GSYNC_CONFIG_DIR="$home_dir" GSYNC_DATA_DIR="$home_dir" "$bin_path" service install ||
+		die "failed to update the gsync service; run '$bin_path service install' manually"
+fi
+
 # --- PATH + configuration directory --------------------------------------
 
 profile=""
@@ -177,6 +205,10 @@ Open a new terminal (or run: . "$profile"), then:
   gsync run                    # real backup
   gsync service install        # optional: run the daemon as a user service
 EOF
+
+if service_installed; then
+	log "the existing background service was updated to the new binary"
+fi
 
 if [ ! -f "$home_dir/credentials.json" ]; then
 	log "note: if this build has no embedded OAuth client, put the Google Cloud"

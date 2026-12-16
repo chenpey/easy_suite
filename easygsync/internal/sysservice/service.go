@@ -14,11 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -66,10 +69,19 @@ type ServiceManager interface {
 	RunInteractiveOrService(rootCtx context.Context, runFunc func(stopCtx, forceCtx context.Context) error) error
 }
 
+// serviceRegistrationRemover stops and deletes an existing service registration.
+// Remove must be idempotent: a service that was never installed, or whose plist
+// or unit file already disappeared while the OS still has the job loaded, must
+// be cleaned up without failing the caller.
+type serviceRegistrationRemover interface {
+	Remove() error
+}
+
 // KardianosManager is the kardianos/service backed ServiceManager.
 //
-// newService and interactive are replaceable in tests so no host service manager
-// is touched and the managed branch is reachable from a plain test binary.
+// newService, platform and interactive are replaceable in tests so no host
+// service manager is touched and the managed branch is reachable from a plain
+// test binary.
 type KardianosManager struct {
 	goos   string
 	stdout io.Writer
@@ -77,6 +89,7 @@ type KardianosManager struct {
 	logger *slog.Logger
 
 	newService  func(service.Interface, *service.Config) (service.Service, error)
+	platform    serviceRegistrationRemover
 	interactive func() bool
 }
 
@@ -98,8 +111,129 @@ func NewKardianosManager(goos string, stdout, stderr io.Writer) *KardianosManage
 		stderr:      stderr,
 		logger:      logging.NewLogger(stderr, slog.LevelInfo),
 		newService:  service.New,
+		platform:    newPlatformRemover(goos),
 		interactive: service.Interactive,
 	}
+}
+
+// removeExistingService stops and removes any previous registration before an
+// install or uninstall. kardianos/service only knows how to unload a registration
+// through its plist/unit file, which leaves an orphaned job behind when that file
+// is already gone; the platform remover handles both cases.
+func (m *KardianosManager) removeExistingService() error {
+	if m.platform == nil {
+		return nil
+	}
+	return m.platform.Remove()
+}
+
+func newPlatformRemover(goos string) serviceRegistrationRemover {
+	switch goos {
+	case "darwin":
+		return &darwinRemover{run: runServiceCommand}
+	case goosLinux:
+		return &linuxRemover{run: runServiceCommand}
+	default:
+		return nil
+	}
+}
+
+func runServiceCommand(name string, args ...string) (string, error) {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// darwinRemover tears down a launchd LaunchAgent by label, then removes its
+// plist if it still exists. launchctl unload only accepts a plist path, so a
+// loaded job whose plist disappeared can only be removed with bootout/remove.
+type darwinRemover struct {
+	plistPath string
+	target    string
+	run       func(name string, args ...string) (string, error)
+}
+
+func (r *darwinRemover) Remove() error {
+	if r.loaded() {
+		if out, err := r.run("launchctl", "bootout", r.domainTarget()); err != nil {
+			// Legacy launchd releases reject bootout for a plist-less job; fall back
+			// to the label-based remove and verify the job is really gone.
+			out2, err2 := r.run("launchctl", "remove", serviceName)
+			if err2 != nil || r.loaded() {
+				return fmt.Errorf("sysservice: stop %s service: %w (%s; %s)", serviceName, err, out, out2)
+			}
+		}
+	}
+	path, err := r.serviceFilePath()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("sysservice: remove %s service: %w", serviceName, err)
+	}
+	return nil
+}
+
+func (r *darwinRemover) loaded() bool {
+	_, err := r.run("launchctl", "print", r.domainTarget())
+	return err == nil
+}
+
+func (r *darwinRemover) domainTarget() string {
+	if r.target != "" {
+		return r.target
+	}
+	return fmt.Sprintf("gui/%d/%s", os.Getuid(), serviceName)
+}
+
+func (r *darwinRemover) serviceFilePath() (string, error) {
+	if r.plistPath != "" {
+		return r.plistPath, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("sysservice: locate user home: %w", err)
+	}
+	return filepath.Join(home, "Library", "LaunchAgents", serviceName+".plist"), nil
+}
+
+// linuxRemover stops and disables the systemd user unit and deletes its unit
+// file. Missing units and a missing file are treated as already uninstalled.
+type linuxRemover struct {
+	unitPath string
+	run      func(name string, args ...string) (string, error)
+}
+
+func (r *linuxRemover) Remove() error {
+	_, disableErr := r.run("systemctl", "--user", "disable", "--now", serviceName+".service")
+	path, err := r.serviceFilePath()
+	if err != nil {
+		return err
+	}
+	removed := false
+	if err := os.Remove(path); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("sysservice: remove %s service: %w", serviceName, err)
+		}
+	} else {
+		removed = true
+	}
+	if removed || disableErr == nil {
+		if out, err := r.run("systemctl", "--user", "daemon-reload"); err != nil {
+			return fmt.Errorf("sysservice: reload systemd user units: %w (%s)", err, out)
+		}
+	}
+	return nil
+}
+
+func (r *linuxRemover) serviceFilePath() (string, error) {
+	if r.unitPath != "" {
+		return r.unitPath, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("sysservice: locate user home: %w", err)
+	}
+	return filepath.Join(home, ".config", "systemd", "user", serviceName+".service"), nil
 }
 
 // SetLogger overrides the logger used for service-managed panic diagnostics.
@@ -121,6 +255,11 @@ func (m *KardianosManager) Install(cfg ServiceConfig) error {
 	}
 	if err := cfg.validate(); err != nil {
 		return err
+	}
+	// Installing over an existing service is the supported upgrade path: replace
+	// the previous registration instead of failing with "Init already exists".
+	if err := m.removeExistingService(); err != nil {
+		return fmt.Errorf("sysservice: replace existing %s service: %w", serviceName, err)
 	}
 	svc, err := m.newService(installProgram{}, m.serviceConfig(cfg))
 	if err != nil {
@@ -149,29 +288,34 @@ func (m *KardianosManager) Install(cfg ServiceConfig) error {
 }
 
 // Uninstall stops and removes the service. It never touches config.toml,
-// state.db or the stored credentials.
+// state.db or the stored credentials. Uninstalling a service that is already
+// gone is a no-op so the command stays usable as a repair step.
 func (m *KardianosManager) Uninstall() error {
 	if m.goos == goosWindows {
 		// The recommended Windows deployment is a Task Scheduler entry, which the
 		// SCM does not know about: print the removal hint before svc.Uninstall can
 		// fail on a machine that never registered the SCM service.
 		fmt.Fprintln(m.stdout, `note: a Task Scheduler entry is removed with: schtasks /Delete /TN "gsync" /F`)
+		cfg := &service.Config{
+			Name:        serviceName,
+			DisplayName: serviceDisplayName,
+			Description: serviceDescription,
+			Option:      service.KeyValue{optionUserService: true},
+		}
+		svc, err := m.newService(installProgram{}, cfg)
+		if err != nil {
+			return fmt.Errorf("sysservice: prepare %s service: %w", serviceName, err)
+		}
+		// A stopped or absent service must not block the removal.
+		if stopErr := svc.Stop(); stopErr != nil {
+			m.logf("service %s was not running: %v", serviceName, stopErr)
+		}
+		if err := svc.Uninstall(); err != nil {
+			return fmt.Errorf("sysservice: uninstall %s service: %w", serviceName, err)
+		}
+		return nil
 	}
-	cfg := &service.Config{
-		Name:        serviceName,
-		DisplayName: serviceDisplayName,
-		Description: serviceDescription,
-		Option:      service.KeyValue{optionUserService: true},
-	}
-	svc, err := m.newService(installProgram{}, cfg)
-	if err != nil {
-		return fmt.Errorf("sysservice: prepare %s service: %w", serviceName, err)
-	}
-	// A stopped or absent service must not block the removal.
-	if stopErr := svc.Stop(); stopErr != nil {
-		m.logf("service %s was not running: %v", serviceName, stopErr)
-	}
-	if err := svc.Uninstall(); err != nil {
+	if err := m.removeExistingService(); err != nil {
 		return fmt.Errorf("sysservice: uninstall %s service: %w", serviceName, err)
 	}
 	return nil
