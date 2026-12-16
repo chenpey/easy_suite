@@ -155,6 +155,8 @@ if service_installed; then
 	log "updating the existing background service"
 	GSYNC_CONFIG_DIR="$home_dir" GSYNC_DATA_DIR="$home_dir" "$bin_path" service install ||
 		die "failed to update the gsync service; run '$bin_path service install' manually"
+else
+	log "no background service detected; run 'gsync service install' to enable automatic backups"
 fi
 
 # --- PATH + configuration directory --------------------------------------
