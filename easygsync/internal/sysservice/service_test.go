@@ -684,10 +684,12 @@ func TestInstallReportsRemovalFailure(t *testing.T) {
 
 // fakeLaunchctl emulates launchd's label-based print/bootout/remove commands.
 type fakeLaunchctl struct {
-	loaded     bool
-	calls      []string
-	bootoutErr error
-	removeErr  error
+	loaded            bool
+	calls             []string
+	bootoutErr        error
+	removeErr         error
+	bootstrapFailures int
+	bootstrapErr      error
 }
 
 func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
@@ -713,6 +715,16 @@ func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
 			return "Remove failed", f.removeErr
 		}
 		f.loaded = false
+		return "", nil
+	case "bootstrap":
+		if f.bootstrapFailures > 0 {
+			f.bootstrapFailures--
+			if f.bootstrapErr != nil {
+				return "Bootstrap failed", f.bootstrapErr
+			}
+			return "Bootstrap failed", errors.New("exit status 5")
+		}
+		f.loaded = true
 		return "", nil
 	}
 	return "", nil
@@ -810,6 +822,79 @@ func TestDarwinRemoverCleansOrphanedLaunchdJob(t *testing.T) {
 			t.Fatalf("Remove: %v", err)
 		}
 	})
+}
+
+// TestDarwinRemoverStartUsesBootstrap covers the launchctl load fallback: it
+// bootstraps the freshly written plist and retries transient launchd failures.
+func TestDarwinRemoverStartUsesBootstrap(t *testing.T) {
+	const target = "gui/501/gsync"
+
+	t.Run("success", func(t *testing.T) {
+		plist := filepath.Join(t.TempDir(), "gsync.plist")
+		fake := &fakeLaunchctl{}
+		remover := &darwinRemover{plistPath: plist, target: target, run: fake.run}
+		if err := remover.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if !fake.loaded {
+			t.Fatal("job is not loaded after Start")
+		}
+		if !fake.hasCall("launchctl bootstrap gui/501 " + plist) {
+			t.Fatalf("calls = %v, want launchctl bootstrap with the plist path", fake.calls)
+		}
+	})
+
+	t.Run("retries a transient bootstrap failure", func(t *testing.T) {
+		plist := filepath.Join(t.TempDir(), "gsync.plist")
+		fake := &fakeLaunchctl{bootstrapFailures: 1}
+		remover := &darwinRemover{plistPath: plist, target: target, run: fake.run}
+		if err := remover.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		attempts := 0
+		for _, call := range fake.calls {
+			if strings.HasPrefix(call, "launchctl bootstrap ") {
+				attempts++
+			}
+		}
+		if attempts != 2 {
+			t.Fatalf("bootstrap attempts = %d, want 2 (calls: %v)", attempts, fake.calls)
+		}
+	})
+}
+
+// fakeStarterRemover is a platform fake that also provides the bootstrap start
+// fallback so the manager's platform fallback path is exercised.
+type fakeStarterRemover struct {
+	fakeRemover
+	starts   int
+	startErr error
+}
+
+func (r *fakeStarterRemover) Start() error {
+	r.starts++
+	return r.startErr
+}
+
+// TestInstallFallsBackToPlatformStarter covers the macOS start fallback when
+// kardianos/service's legacy launchctl load fails.
+func TestInstallFallsBackToPlatformStarter(t *testing.T) {
+	fake := &fakeService{startErr: errors.New("Load failed: 5: Input/output error")}
+	record := &recorder{fake: fake}
+	platform := &fakeStarterRemover{}
+	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
+	manager.newService = record.newService
+	manager.platform = platform
+
+	if err := manager.Install(testLayout(t)); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if platform.starts != 1 {
+		t.Fatalf("platform Start calls = %d, want 1", platform.starts)
+	}
+	if fake.uninstalls != 0 {
+		t.Fatalf("rollback uninstalls = %d, want 0 after the fallback succeeded", fake.uninstalls)
+	}
 }
 
 // fakeSystemctl emulates the systemd --user commands used by linuxRemover.

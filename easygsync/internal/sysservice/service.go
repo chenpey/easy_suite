@@ -77,6 +77,13 @@ type serviceRegistrationRemover interface {
 	Remove() error
 }
 
+// serviceStarter is an optional platform start path used as a fallback when the
+// legacy launchctl load command fails. On macOS launchctl bootstrap gives
+// clearer errors and is the supported API on current releases.
+type serviceStarter interface {
+	Start() error
+}
+
 // KardianosManager is the kardianos/service backed ServiceManager.
 //
 // newService, platform and interactive are replaceable in tests so no host
@@ -158,9 +165,14 @@ func (r *darwinRemover) Remove() error {
 			// Legacy launchd releases reject bootout for a plist-less job; fall back
 			// to the label-based remove and verify the job is really gone.
 			out2, err2 := r.run("launchctl", "remove", serviceName)
-			if err2 != nil || r.loaded() {
+			if err2 != nil && r.loaded() {
 				return fmt.Errorf("sysservice: stop %s service: %w (%s; %s)", serviceName, err, out, out2)
 			}
+		}
+		// bootout can return before launchd has dropped the label; loading a new
+		// plist with the same label too early fails with status 5 (I/O error).
+		if err := r.waitUnloaded(); err != nil {
+			return err
 		}
 	}
 	path, err := r.serviceFilePath()
@@ -171,6 +183,36 @@ func (r *darwinRemover) Remove() error {
 		return fmt.Errorf("sysservice: remove %s service: %w", serviceName, err)
 	}
 	return nil
+}
+
+func (r *darwinRemover) waitUnloaded() error {
+	for attempt := 0; attempt < 50; attempt++ {
+		if !r.loaded() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("sysservice: stop %s service: launchd did not unload it in time", serviceName)
+}
+
+// Start is the launchctl bootstrap fallback used when launchctl load fails.
+func (r *darwinRemover) Start() error {
+	path, err := r.serviceFilePath()
+	if err != nil {
+		return err
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	var lastOut string
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		out, err := r.run("launchctl", "bootstrap", domain, path)
+		if err == nil || r.loaded() {
+			return nil
+		}
+		lastOut, lastErr = out, err
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("launchctl bootstrap %s: %w (%s)", path, lastErr, lastOut)
 }
 
 func (r *darwinRemover) loaded() bool {
@@ -236,6 +278,24 @@ func (r *linuxRemover) serviceFilePath() (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", serviceName+".service"), nil
 }
 
+// startService starts the freshly installed service. kardianos/service uses the
+// legacy launchctl load on macOS; when that fails (for example while launchd is
+// still settling a just-booted-out job) fall back to launchctl bootstrap.
+func (m *KardianosManager) startService(svc service.Service) error {
+	startErr := svc.Start()
+	if startErr == nil {
+		return nil
+	}
+	starter, ok := m.platform.(serviceStarter)
+	if !ok {
+		return startErr
+	}
+	if fallbackErr := starter.Start(); fallbackErr != nil {
+		return errors.Join(startErr, fallbackErr)
+	}
+	return nil
+}
+
 // SetLogger overrides the logger used for service-managed panic diagnostics.
 // Nil receiver or nil logger is ignored.
 func (m *KardianosManager) SetLogger(logger *slog.Logger) {
@@ -268,7 +328,7 @@ func (m *KardianosManager) Install(cfg ServiceConfig) error {
 	if err := svc.Install(); err != nil {
 		return fmt.Errorf("sysservice: install %s service: %w", serviceName, err)
 	}
-	if err := svc.Start(); err != nil {
+	if err := m.startService(svc); err != nil {
 		startErr := fmt.Errorf("sysservice: start %s service: %w", serviceName, err)
 		// A registered but never started service would fail on every boot and
 		// block the next install attempt; undo the registration so the operator
