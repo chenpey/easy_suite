@@ -135,9 +135,10 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
 2. 在创建结果/隧道概览里复制 **Tunnel token**，保存到本机一个仅你可读的文件，例如：
 
    ```sh
-   chmod 600 ~/.cloudflared/dsh.token
+   mkdir -p ~/.cloudflared
    # 用编辑器把 token 粘进去（不要放进命令历史），或：
    # (umask 077; read -rs T && printf '%s' "$T" > ~/.cloudflared/dsh.token)
+   chmod 600 ~/.cloudflared/dsh.token
    ```
 
 3. 在该 Tunnel 的 **Routes → Add route → Published application**：
