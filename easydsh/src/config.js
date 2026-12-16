@@ -17,7 +17,7 @@ export const Config = z.object({
   audience: z.string().default('')
     .description('Access 应用的 Application Audience (AUD) Tag。'),
   allowedIdentities: z.array(String).default([])
-    .description('允许的身份：完整邮箱、@域名，或 sub:<subject>；至少一项。'),
+    .description('允许的身份：完整邮箱、@域名，或 sub:<subject>（用户 token）；至少一项。Access service token 不支持。'),
   tunnelMode: z.union(['token', 'local']).default('token')
     .description('token：控制台创建的 Tunnel + token 文件；local：插件生成 ingress 配置并指向 DSH 实际监听地址。'),
   tunnelTokenFile: z.string().default('')
@@ -25,7 +25,7 @@ export const Config = z.object({
   tunnelId: z.string().default('')
     .description('local 模式必填：cloudflared Tunnel 的 UUID 或名称。'),
   credentialsFile: z.string().default('')
-    .description('local 模式：cloudflared credentials JSON 路径；留空默认 ~/.cloudflared/<tunnelId>.json。'),
+    .description('local 模式：cloudflared credentials JSON 路径；留空仅当 tunnelId 是 UUID 时默认 ~/.cloudflared/<UUID>.json。'),
   cloudflaredPath: z.string().default('')
     .description('cloudflared 可执行文件路径；留空则从 PATH 查找。macOS 桌面启动建议填绝对路径。'),
   clockSkewSeconds: z.number().default(30)
@@ -34,6 +34,7 @@ export const Config = z.object({
 
 const MAX_TIMER_SAFE_SECONDS = 120
 const TUNNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const TUNNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Expand a leading `~` to the current user's home directory.
@@ -149,9 +150,14 @@ export function normalizeConfig(raw) {
     }
     tunnelId = rawId
     const rawCredentials = typeof config.credentialsFile === 'string' ? config.credentialsFile.trim() : ''
-    credentialsFile = rawCredentials === ''
-      ? join(homedir(), '.cloudflared', `${tunnelId}.json`)
-      : requireAbsolutePath(rawCredentials, 'credentialsFile')
+    if (rawCredentials === '') {
+      if (!TUNNEL_UUID.test(rawId)) {
+        throw new Error('credentialsFile 必填：tunnelId 不是 UUID 时无法推断 cloudflared 的凭据文件路径（通常为 ~/.cloudflared/<UUID>.json）')
+      }
+      credentialsFile = join(homedir(), '.cloudflared', `${rawId.toLowerCase()}.json`)
+    } else {
+      credentialsFile = requireAbsolutePath(rawCredentials, 'credentialsFile')
+    }
   }
 
   const rawExecutable = typeof config.cloudflaredPath === 'string' ? config.cloudflaredPath.trim() : ''

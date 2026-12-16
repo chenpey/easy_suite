@@ -2,7 +2,7 @@
  * DSH Host plugin: Cloudflare Access JWTs become DSH owner Peers, and a local
  * cloudflared process carries the public hostname to this DSH listener.
  */
-import { promises as fs } from 'node:fs'
+import { constants as fsConstants, promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
@@ -21,6 +21,16 @@ export const inject = ['connection', 'connection.authentication', 'webServer', '
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Check that a configured path exists, is a regular file and is readable.
+ * @param filePath - absolute configured credentials path.
+ */
+export async function assertReadableRegularFile(filePath) {
+  const stat = await fs.stat(filePath)
+  if (!stat.isFile()) throw new Error('不是普通文件')
+  await fs.access(filePath, fsConstants.R_OK)
 }
 
 function headerValue(headers, name) {
@@ -101,7 +111,29 @@ export async function apply(ctx, rawConfig) {
   }
   const origin = ctx.webServer.getOrigin()
 
+  // One lifecycle effect is registered before the first await. A failed apply
+  // or an unload during activation therefore stops JWKS timers and removes any
+  // partially prepared state; later code checks `disposed` after each await.
+  let disposed = false
+  let jwks
+  let peers
+  let tempDir
+  let supervisor
+  ctx.effect(() => () => {
+    disposed = true
+    jwks?.stop()
+    peers?.dispose()
+    if (supervisor !== undefined) return supervisor.stop()
+    if (tempDir !== undefined) {
+      return fs.rm(tempDir, { recursive: true, force: true }).catch((error) => {
+        logger?.warn?.('cloudflare-remote: 清理临时目录失败', error)
+      })
+    }
+    return undefined
+  }, 'cloudflare-remote: lifecycle')
+
   const probe = await probeTrustedHost(origin, config.publicHostname)
+  if (disposed) return
   if (probe.verdict === 'untrusted') {
     throw new Error(
       `cloudflare-remote: DSH 尚未接受公网主机名 ${config.publicHostname}（Host 校验返回 403）。`
@@ -114,8 +146,9 @@ export async function apply(ctx, rawConfig) {
     )
   }
 
-  const jwks = new JwksCache({ issuer: config.issuer, logger })
+  jwks = new JwksCache({ issuer: config.issuer, logger })
   await jwks.refresh()
+  if (disposed) return
 
   let token
   if (config.tunnelMode === 'token') {
@@ -124,14 +157,15 @@ export async function apply(ctx, rawConfig) {
     } catch (error) {
       throw new Error(`cloudflare-remote: 无法读取 tunnelTokenFile（${config.tunnelTokenFile}）`, { cause: error })
     }
+    if (disposed) return
     if (token === '') throw new Error('cloudflare-remote: tunnelTokenFile 内容为空')
   } else {
     try {
-      const stat = await fs.stat(config.credentialsFile)
-      if (!stat.isFile()) throw new Error('credentialsFile 不是普通文件')
+      await assertReadableRegularFile(config.credentialsFile)
     } catch (error) {
       throw new Error(`cloudflare-remote: 无法读取 credentialsFile（${config.credentialsFile}）`, { cause: error })
     }
+    if (disposed) return
   }
 
   try {
@@ -143,8 +177,9 @@ export async function apply(ctx, rawConfig) {
       { cause: error },
     )
   }
+  if (disposed) return
 
-  const peers = new PeerStore({
+  peers = new PeerStore({
     createPeer: () => ctx.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'answer' }),
     clockSkewMs: config.clockSkewSeconds * 1000,
     logger,
@@ -156,16 +191,18 @@ export async function apply(ctx, rawConfig) {
     if (peer !== undefined && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket)
     return next()
   })
-  ctx.effect(() => () => {
-    jwks.stop()
-    peers.dispose()
-  }, 'cloudflare-remote: peers and JWKS')
 
-  let tempDir
   let configPath
   try {
     tempDir = await fs.mkdtemp(join(tmpdir(), 'dsh-cloudflare-remote-'))
+    if (disposed) {
+      await fs.rm(tempDir, { recursive: true, force: true }).catch((error) => {
+        logger?.warn?.('cloudflare-remote: 清理临时目录失败', error)
+      })
+      return
+    }
     await fs.chmod(tempDir, 0o700)
+    if (disposed) return
     if (config.tunnelMode === 'local') {
       configPath = join(tempDir, 'config.yml')
       await fs.writeFile(
@@ -179,25 +216,24 @@ export async function apply(ctx, rawConfig) {
         { mode: 0o600 },
       )
       await fs.chmod(configPath, 0o600)
+      if (disposed) return
     }
+    supervisor = new CloudflaredSupervisor({
+      subprocess: ctx.subprocess,
+      logger,
+      config,
+      token,
+      tempDir,
+      configPath,
+    })
+    supervisor.start()
   } catch (error) {
-    if (tempDir !== undefined) {
-      await fs.rm(tempDir, { recursive: true, force: true }).catch((cleanupError) => {
-        logger?.warn?.('cloudflare-remote: 清理临时目录失败', cleanupError)
-      })
-    }
+    if (disposed) return
+    await fs.rm(tempDir, { recursive: true, force: true }).catch((cleanupError) => {
+      logger?.warn?.('cloudflare-remote: 清理临时目录失败', cleanupError)
+    })
     throw new Error(`cloudflare-remote: 无法准备 cloudflared 临时配置（${errorMessage(error)}）`)
   }
 
-  const supervisor = new CloudflaredSupervisor({
-    subprocess: ctx.subprocess,
-    logger,
-    config,
-    token,
-    tempDir,
-    configPath,
-  })
-  ctx.effect(() => () => supervisor.stop(), 'cloudflare-remote: cloudflared supervisor')
-  supervisor.start()
   logger?.info?.(`cloudflare-remote: 已启用（主机名 ${config.publicHostname}，隧道模式 ${config.tunnelMode}）`)
 }

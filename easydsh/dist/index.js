@@ -1,7 +1,7 @@
 /* dsh-cloudflare-remote 0.1.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
-import { promises as fs2 } from "node:fs";
+import { constants as fsConstants, promises as fs2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
 
@@ -131,8 +131,10 @@ async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5e3
     signal: AbortSignal.timeout(timeoutMs)
   });
   if (!response.ok) throw new Error(`JWKS \u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${response.status}\uFF09`);
+  const declaredLength = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
   const text = await response.text();
-  if (text.length > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+  if (Buffer.byteLength(text, "utf8") > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
   let document;
   try {
     document = JSON.parse(text);
@@ -202,7 +204,7 @@ var JwksCache = class {
         if (this.#stopped || generation !== this.#generation) return false;
         const kept = this.#keys.size > 0 ? "\u4FDD\u7559\u65E7\u516C\u94A5" : "\u7A0D\u540E\u91CD\u8BD5";
         this.#logger?.warn?.(`cloudflare-remote: JWKS \u62C9\u53D6\u5931\u8D25\uFF08${errorMessage(error)}\uFF09\uFF0C${kept}`);
-        this.#schedule(this.#keys.size > 0 ? this.#refreshIntervalMs : this.#retryMs);
+        this.#schedule(this.#retryMs);
         return false;
       }
     })();
@@ -1337,16 +1339,17 @@ var Config = Schema.object({
   publicHostname: Schema.string().default("").description("\u516C\u7F51\u4E3B\u673A\u540D\uFF08\u88F8\u4E3B\u673A\u540D\uFF0C\u5982 dsh.example.com\uFF1B\u4E0D\u542B\u534F\u8BAE\u3001\u7AEF\u53E3\u3001\u8DEF\u5F84\uFF09\u3002"),
   teamDomain: Schema.string().default("").description("Cloudflare Zero Trust \u56E2\u961F\u57DF\uFF0C\u5982 https://your-team.cloudflareaccess.com\uFF08\u53EF\u7701 https://\uFF09\u3002"),
   audience: Schema.string().default("").description("Access \u5E94\u7528\u7684 Application Audience (AUD) Tag\u3002"),
-  allowedIdentities: Schema.array(String).default([]).description("\u5141\u8BB8\u7684\u8EAB\u4EFD\uFF1A\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D\uFF0C\u6216 sub:<subject>\uFF1B\u81F3\u5C11\u4E00\u9879\u3002"),
+  allowedIdentities: Schema.array(String).default([]).description("\u5141\u8BB8\u7684\u8EAB\u4EFD\uFF1A\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D\uFF0C\u6216 sub:<subject>\uFF08\u7528\u6237 token\uFF09\uFF1B\u81F3\u5C11\u4E00\u9879\u3002Access service token \u4E0D\u652F\u6301\u3002"),
   tunnelMode: Schema.union(["token", "local"]).default("token").description("token\uFF1A\u63A7\u5236\u53F0\u521B\u5EFA\u7684 Tunnel + token \u6587\u4EF6\uFF1Blocal\uFF1A\u63D2\u4EF6\u751F\u6210 ingress \u914D\u7F6E\u5E76\u6307\u5411 DSH \u5B9E\u9645\u76D1\u542C\u5730\u5740\u3002"),
   tunnelTokenFile: Schema.string().default("").description("token \u6A21\u5F0F\u5FC5\u586B\uFF1A\u4FDD\u5B58 Tunnel token \u7684\u6587\u4EF6\u8DEF\u5F84\uFF08\u5EFA\u8BAE\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u6743\u9650 0600\uFF09\u3002"),
   tunnelId: Schema.string().default("").description("local \u6A21\u5F0F\u5FC5\u586B\uFF1Acloudflared Tunnel \u7684 UUID \u6216\u540D\u79F0\u3002"),
-  credentialsFile: Schema.string().default("").description("local \u6A21\u5F0F\uFF1Acloudflared credentials JSON \u8DEF\u5F84\uFF1B\u7559\u7A7A\u9ED8\u8BA4 ~/.cloudflared/<tunnelId>.json\u3002"),
+  credentialsFile: Schema.string().default("").description("local \u6A21\u5F0F\uFF1Acloudflared credentials JSON \u8DEF\u5F84\uFF1B\u7559\u7A7A\u4EC5\u5F53 tunnelId \u662F UUID \u65F6\u9ED8\u8BA4 ~/.cloudflared/<UUID>.json\u3002"),
   cloudflaredPath: Schema.string().default("").description("cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\uFF1B\u7559\u7A7A\u5219\u4ECE PATH \u67E5\u627E\u3002macOS \u684C\u9762\u542F\u52A8\u5EFA\u8BAE\u586B\u7EDD\u5BF9\u8DEF\u5F84\u3002"),
   clockSkewSeconds: Schema.number().default(30).description("JWT \u7684 exp / nbf / iat \u5141\u8BB8\u7684\u65F6\u949F\u504F\u5DEE\uFF080\u2013120 \u79D2\uFF09\u3002")
 });
 var MAX_TIMER_SAFE_SECONDS = 120;
 var TUNNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var TUNNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function expandHome(value) {
   if (value === "~") return homedir();
   if (value.startsWith("~/")) return join(homedir(), value.slice(2));
@@ -1439,7 +1442,14 @@ function normalizeConfig(raw) {
     }
     tunnelId = rawId;
     const rawCredentials = typeof config.credentialsFile === "string" ? config.credentialsFile.trim() : "";
-    credentialsFile = rawCredentials === "" ? join(homedir(), ".cloudflared", `${tunnelId}.json`) : requireAbsolutePath(rawCredentials, "credentialsFile");
+    if (rawCredentials === "") {
+      if (!TUNNEL_UUID.test(rawId)) {
+        throw new Error("credentialsFile \u5FC5\u586B\uFF1AtunnelId \u4E0D\u662F UUID \u65F6\u65E0\u6CD5\u63A8\u65AD cloudflared \u7684\u51ED\u636E\u6587\u4EF6\u8DEF\u5F84\uFF08\u901A\u5E38\u4E3A ~/.cloudflared/<UUID>.json\uFF09");
+      }
+      credentialsFile = join(homedir(), ".cloudflared", `${rawId.toLowerCase()}.json`);
+    } else {
+      credentialsFile = requireAbsolutePath(rawCredentials, "credentialsFile");
+    }
   }
   const rawExecutable = typeof config.cloudflaredPath === "string" ? config.cloudflaredPath.trim() : "";
   return {
@@ -1642,6 +1652,11 @@ var inject = ["connection", "connection.authentication", "webServer", "subproces
 function errorMessage3(error) {
   return error instanceof Error ? error.message : String(error);
 }
+async function assertReadableRegularFile(filePath) {
+  const stat = await fs2.stat(filePath);
+  if (!stat.isFile()) throw new Error("\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
+  await fs2.access(filePath, fsConstants.R_OK);
+}
 function headerValue(headers, name2) {
   if (headers === null || headers === void 0) return void 0;
   if (typeof headers.get === "function") return headers.get(name2) ?? void 0;
@@ -1704,7 +1719,25 @@ async function apply(ctx, rawConfig) {
     throw new Error("cloudflare-remote: \u4EC5\u652F\u6301 DSH webServer \u7684\u660E\u6587\u56DE\u73AF HTTP \u76D1\u542C\uFF1B\u8BF7\u79FB\u9664 DSH \u7684 --tls-cert/--tls-key\uFF0C\u7531 Cloudflare \u8FB9\u7F18\u7EC8\u6B62 TLS");
   }
   const origin = ctx.webServer.getOrigin();
+  let disposed = false;
+  let jwks;
+  let peers;
+  let tempDir;
+  let supervisor;
+  ctx.effect(() => () => {
+    disposed = true;
+    jwks?.stop();
+    peers?.dispose();
+    if (supervisor !== void 0) return supervisor.stop();
+    if (tempDir !== void 0) {
+      return fs2.rm(tempDir, { recursive: true, force: true }).catch((error) => {
+        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
+      });
+    }
+    return void 0;
+  }, "cloudflare-remote: lifecycle");
   const probe = await probeTrustedHost(origin, config.publicHostname);
+  if (disposed) return;
   if (probe.verdict === "untrusted") {
     throw new Error(
       `cloudflare-remote: DSH \u5C1A\u672A\u63A5\u53D7\u516C\u7F51\u4E3B\u673A\u540D ${config.publicHostname}\uFF08Host \u6821\u9A8C\u8FD4\u56DE 403\uFF09\u3002\u8BF7\u7528 --trusted-host ${config.publicHostname} \u542F\u52A8 dsh\uFF08web profile\uFF09\uFF0C\u6216\u5728\u8BE5 profile \u7684 cordis.patch.yml \u7ED9 connection \u884C\u8BBE\u7F6E trustedHosts \u540E\u91CD\u542F\u3002\u672A\u542F\u52A8 Provider \u4E0E\u96A7\u9053\u3002`
@@ -1715,8 +1748,9 @@ async function apply(ctx, rawConfig) {
       `cloudflare-remote: \u672A\u80FD\u786E\u8BA4 DSH \u662F\u5426\u63A5\u53D7\u4E3B\u673A\u540D ${config.publicHostname}\uFF08\u63A2\u6D4B\u72B6\u6001 ${probe.status}\uFF09\uFF1B\u7EE7\u7EED\u542F\u7528\uFF0C\u8FDC\u7A0B\u8FD4\u56DE 403 \u65F6\u8BF7\u68C0\u67E5 trustedHosts\u3002`
     );
   }
-  const jwks = new JwksCache({ issuer: config.issuer, logger });
+  jwks = new JwksCache({ issuer: config.issuer, logger });
   await jwks.refresh();
+  if (disposed) return;
   let token;
   if (config.tunnelMode === "token") {
     try {
@@ -1724,14 +1758,15 @@ async function apply(ctx, rawConfig) {
     } catch (error) {
       throw new Error(`cloudflare-remote: \u65E0\u6CD5\u8BFB\u53D6 tunnelTokenFile\uFF08${config.tunnelTokenFile}\uFF09`, { cause: error });
     }
+    if (disposed) return;
     if (token === "") throw new Error("cloudflare-remote: tunnelTokenFile \u5185\u5BB9\u4E3A\u7A7A");
   } else {
     try {
-      const stat = await fs2.stat(config.credentialsFile);
-      if (!stat.isFile()) throw new Error("credentialsFile \u4E0D\u662F\u666E\u901A\u6587\u4EF6");
+      await assertReadableRegularFile(config.credentialsFile);
     } catch (error) {
       throw new Error(`cloudflare-remote: \u65E0\u6CD5\u8BFB\u53D6 credentialsFile\uFF08${config.credentialsFile}\uFF09`, { cause: error });
     }
+    if (disposed) return;
   }
   try {
     await ctx.subprocess.resolveExecutable(config.cloudflaredPath || "cloudflared");
@@ -1741,7 +1776,8 @@ async function apply(ctx, rawConfig) {
       { cause: error }
     );
   }
-  const peers = new PeerStore({
+  if (disposed) return;
+  peers = new PeerStore({
     createPeer: () => ctx.connection.createPeer({ principal: { kind: "owner" }, interactions: "answer" }),
     clockSkewMs: config.clockSkewSeconds * 1e3,
     logger
@@ -1753,15 +1789,17 @@ async function apply(ctx, rawConfig) {
     if (peer !== void 0 && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket);
     return next();
   });
-  ctx.effect(() => () => {
-    jwks.stop();
-    peers.dispose();
-  }, "cloudflare-remote: peers and JWKS");
-  let tempDir;
   let configPath;
   try {
     tempDir = await fs2.mkdtemp(join2(tmpdir(), "dsh-cloudflare-remote-"));
+    if (disposed) {
+      await fs2.rm(tempDir, { recursive: true, force: true }).catch((error) => {
+        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
+      });
+      return;
+    }
     await fs2.chmod(tempDir, 448);
+    if (disposed) return;
     if (config.tunnelMode === "local") {
       configPath = join2(tempDir, "config.yml");
       await fs2.writeFile(
@@ -1775,30 +1813,30 @@ async function apply(ctx, rawConfig) {
         { mode: 384 }
       );
       await fs2.chmod(configPath, 384);
+      if (disposed) return;
     }
+    supervisor = new CloudflaredSupervisor({
+      subprocess: ctx.subprocess,
+      logger,
+      config,
+      token,
+      tempDir,
+      configPath
+    });
+    supervisor.start();
   } catch (error) {
-    if (tempDir !== void 0) {
-      await fs2.rm(tempDir, { recursive: true, force: true }).catch((cleanupError) => {
-        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", cleanupError);
-      });
-    }
+    if (disposed) return;
+    await fs2.rm(tempDir, { recursive: true, force: true }).catch((cleanupError) => {
+      logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", cleanupError);
+    });
     throw new Error(`cloudflare-remote: \u65E0\u6CD5\u51C6\u5907 cloudflared \u4E34\u65F6\u914D\u7F6E\uFF08${errorMessage3(error)}\uFF09`);
   }
-  const supervisor = new CloudflaredSupervisor({
-    subprocess: ctx.subprocess,
-    logger,
-    config,
-    token,
-    tempDir,
-    configPath
-  });
-  ctx.effect(() => () => supervisor.stop(), "cloudflare-remote: cloudflared supervisor");
-  supervisor.start();
   logger?.info?.(`cloudflare-remote: \u5DF2\u542F\u7528\uFF08\u4E3B\u673A\u540D ${config.publicHostname}\uFF0C\u96A7\u9053\u6A21\u5F0F ${config.tunnelMode}\uFF09`);
 }
 export {
   Config,
   apply,
+  assertReadableRegularFile,
   candidateTokens,
   inject,
   name

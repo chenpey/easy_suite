@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KeyObject, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import {
+  fetchJwks,
   isAllowedIdentityEntry,
   isIdentityAllowed,
   JwksCache,
@@ -135,8 +136,8 @@ test('JWKS parsing keeps usable RSA keys and rejects unusable sets', () => {
   assert.throws(() => parseJwks({ keys: [] }), /RS256/)
 })
 
-function response(text, status = 200) {
-  return { ok: status >= 200 && status < 300, status, async text() { return text } }
+function response(text, status = 200, headers = new Headers()) {
+  return { ok: status >= 200 && status < 300, status, headers, async text() { return text } }
 }
 
 test('JWKS cache refreshes once for concurrent callers and keeps old keys on failure', async () => {
@@ -180,4 +181,53 @@ test('JWKS cache discards an in-flight response after stop', async () => {
   assert.equal(await pending, false)
   assert.equal(cache.keys.size, 0)
   assert.equal(await cache.refresh(), false)
+})
+
+test('JWKS cache retries promptly after failure and throttles unknown-kid refreshes', async () => {
+  let now = 1_000_000
+  let calls = 0
+  let fail = true
+  const cache = new JwksCache({
+    issuer: ISSUER,
+    now: () => now,
+    retryMs: 25,
+    refreshIntervalMs: 10_000,
+    minRefreshIntervalMs: 100,
+    fetchImpl: async () => {
+      calls += 1
+      if (fail) throw new Error('offline')
+      return response(JSON.stringify({ keys: [{ ...JWK, kid: `kid-${calls}` }] }))
+    },
+  })
+  try {
+    assert.equal(await cache.refresh(), false)
+    assert.equal(calls, 1)
+    fail = false
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(calls, 2, 'a failed refresh is retried after retryMs')
+    assert.equal(cache.keys.has('kid-2'), true)
+
+    now += 50
+    cache.maybeRefresh()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(calls, 2, 'an unknown-kid refresh inside the minimum interval is suppressed')
+
+    now += 100
+    cache.maybeRefresh()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(calls, 3, 'an unknown-kid refresh after the minimum interval runs')
+  } finally {
+    cache.stop()
+  }
+})
+
+test('JWKS response size is bounded before parsing', async () => {
+  const declared = {
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-length': '70000' }),
+    async text() { return JSON.stringify({ keys: [JWK] }) },
+  }
+  await assert.rejects(fetchJwks(ISSUER, { fetchImpl: async () => declared }), /过大/)
+  await assert.rejects(fetchJwks(ISSUER, { fetchImpl: async () => response('x'.repeat(70_000)) }), /过大/)
 })

@@ -4,6 +4,9 @@
  * Each admitted login keeps one Peer until its Access token expires. Expiry,
  * cap eviction and plugin unload all go through `#release`, so an evicted Peer
  * can never keep an already-admitted WebSocket alive.
+ *
+ * shortcut: 32 concurrent Access sessions, revisit when multi-user or frequent
+ * token refresh makes evictions visible.
  */
 const MAX_TIMER_MS = 2 ** 31 - 1
 

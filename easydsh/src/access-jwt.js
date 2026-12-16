@@ -177,8 +177,10 @@ export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutM
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) throw new Error(`JWKS 请求失败（HTTP ${response.status}）`)
+  const declaredLength = Number(response.headers?.get?.('content-length'))
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
   const text = await response.text()
-  if (text.length > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
+  if (Buffer.byteLength(text, 'utf8') > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
   let document
   try {
     document = JSON.parse(text)
@@ -257,7 +259,7 @@ export class JwksCache {
         if (this.#stopped || generation !== this.#generation) return false
         const kept = this.#keys.size > 0 ? '保留旧公钥' : '稍后重试'
         this.#logger?.warn?.(`cloudflare-remote: JWKS 拉取失败（${errorMessage(error)}），${kept}`)
-        this.#schedule(this.#keys.size > 0 ? this.#refreshIntervalMs : this.#retryMs)
+        this.#schedule(this.#retryMs)
         return false
       }
     })()

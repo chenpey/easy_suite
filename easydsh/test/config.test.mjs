@@ -65,11 +65,18 @@ test('token mode requires an absolute token file path and expands ~', () => {
   assert.equal(normalizeConfig(base({ tunnelTokenFile: '~/.cloudflared/token' })).tunnelTokenFile, join(homedir(), '.cloudflared/token'))
 })
 
-test('local mode validates tunnelId and derives the default credentials path', () => {
-  const normalized = normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'dsh-tunnel', tunnelTokenFile: '', credentialsFile: '' }))
-  assert.equal(normalized.tunnelId, 'dsh-tunnel')
-  assert.equal(normalized.credentialsFile, join(homedir(), '.cloudflared', 'dsh-tunnel.json'))
-  assert.equal(normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'dsh', credentialsFile: '~/creds.json' })).credentialsFile, join(homedir(), 'creds.json'))
+test('local mode derives the default credentials path only for UUID tunnel ids', () => {
+  const uuid = '11111111-2222-3333-4444-555555555555'
+  const normalized = normalizeConfig(base({ tunnelMode: 'local', tunnelId: uuid, tunnelTokenFile: '', credentialsFile: '' }))
+  assert.equal(normalized.tunnelId, uuid)
+  assert.equal(normalized.credentialsFile, join(homedir(), '.cloudflared', `${uuid}.json`))
+  assert.throws(
+    () => normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'easydsh', tunnelTokenFile: '', credentialsFile: '' })),
+    /credentialsFile/,
+  )
+  const named = normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'easydsh', credentialsFile: '~/creds.json' }))
+  assert.equal(named.tunnelId, 'easydsh')
+  assert.equal(named.credentialsFile, join(homedir(), 'creds.json'))
   assert.throws(() => normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'bad id' })), /tunnelId/)
   assert.throws(() => normalizeConfig(base({ tunnelMode: 'local', tunnelId: '' })), /tunnelId/)
   assert.throws(() => normalizeConfig(base({ tunnelMode: 'local', tunnelId: 'dsh', credentialsFile: 'rel/creds.json' })), /credentialsFile/)

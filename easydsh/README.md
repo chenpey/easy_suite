@@ -171,7 +171,7 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
      - service: http_status:404
    ```
 
-3. 插件配置填 `tunnelMode: local`、`tunnelId`、`credentialsFile`（留空默认 `~/.cloudflared/<tunnelId>.json`）。
+3. 插件配置填 `tunnelMode: local`、`tunnelId`、`credentialsFile`。`credentialsFile` 留空只在 `tunnelId` 是 UUID 时可用（默认 `~/.cloudflared/<UUID>.json`）；如果 `tunnelId` 填的是 tunnel 名称，必须显式写 `credentialsFile`（cloudflared 以 UUID 命名凭据文件）。
 4. 不需要在 Dashboard 再添加 Public Hostname；`tunnel route dns` 已建好 CNAME。
 
 两种模式都不需要 Cloudflare **API Token**。只有让插件自动创建 Tunnel/DNS/Access 应用时才需要 API Token，本插件不做那种事。
@@ -198,7 +198,7 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
     tunnelTokenFile: /Users/you/.cloudflared/dsh.token
 ```
 
-**local 模式：** 只把 `tunnelMode`/`tunnelTokenFile` 两行换成 `tunnelId`/`credentialsFile`（`credentialsFile` 可省，默认 `~/.cloudflared/<tunnelId>.json`）：
+**local 模式：** 只把 `tunnelMode`/`tunnelTokenFile` 两行换成 `tunnelId`/`credentialsFile`（`credentialsFile` 仅在 `tunnelId` 为 UUID 时可省，默认 `~/.cloudflared/<UUID>.json`；填 tunnel 名称时必须显式给 `credentialsFile`）：
 
 ```yaml
     tunnelMode: local
@@ -214,11 +214,11 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
 | `publicHostname` | 空 | 公网主机名，**裸主机名**（如 `dsh.example.com`，不带协议、端口、路径）；必须与 Access 应用和浏览器地址完全一致 |
 | `teamDomain` | 空 | 团队域，如 `https://your-team.cloudflareaccess.com`（`https://` 可省）；用它的 origin 作为 `iss` 与 JWKS 地址 |
 | `audience` | 空 | Access 应用的 Application Audience (AUD) Tag；必须与 token 的 `aud` 一致 |
-| `allowedIdentities` | `[]` | 至少一项。支持：完整邮箱（不区分大小写）、`@example.com`（按邮箱域匹配）、`sub:<subject>`（按 JWT `sub` 精确匹配）。没有 email 的 service token 只能靠 `sub:` 放行 |
+| `allowedIdentities` | `[]` | 至少一项。支持：完整邮箱（不区分大小写）、`@example.com`（按邮箱域匹配）、`sub:<subject>`（按用户 JWT 的 `sub` 精确匹配）。Access service token 不支持（其 `sub` 为空，没有 `email`，会被拒绝） |
 | `tunnelMode` | `token` | `token` 或 `local` |
 | `tunnelTokenFile` | 空 | token 模式必填：含 Tunnel token 的文件的绝对路径（或 `~/...`），建议 `0600` |
 | `tunnelId` | 空 | local 模式必填：Tunnel 的 UUID 或名称 |
-| `credentialsFile` | 空 | local 模式：credentials JSON；留空则 `~/.cloudflared/<tunnelId>.json` |
+| `credentialsFile` | 空 | local 模式：credentials JSON。留空仅当 `tunnelId` 是 UUID 时有效，默认 `~/.cloudflared/<UUID>.json`；用名称时必须显式填写 |
 | `cloudflaredPath` | 空 | 留空从 `PATH` 找 `cloudflared`；macOS 桌面启动建议填 `/opt/homebrew/bin/cloudflared` 或 `/usr/local/bin/cloudflared` |
 | `clockSkewSeconds` | `30` | JWT `exp`/`nbf`/`iat` 的允许偏差（0–120） |
 
@@ -239,11 +239,12 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
 | Plugins 里没有 **Configure** 按钮 | 本版没有自定义设置页：配置在 `cordis.patch.yml`（§6）。`enabled` 默认 `false`，不写 YAML 不会启用。 |
 | 插件行 failed：“DSH 尚未接受公网主机名 …（Host 校验返回 403）” | 没有设置 `trustedHosts`。按 §4 加 `--trusted-host dsh.example.com`，或在 profile 的 `connection` 行加 `trustedHosts`；然后重启。 |
 | 访问域名得到 DSH 的 403 | 浏览器实际访问的 Host 与 `publicHostname`/`trustedHosts` 不一致（例如用了别的子域名、带端口、或 Tunnel 里设了 HTTP Host Header 覆盖）。 |
-| Access 登录后仍是 401 / DSH 登录页 | 通常是 JWT 未通过：`audience` 是否复制了正确的 **AUD**；`teamDomain` 是否为同一个团队域；`allowedIdentities` 是否包含该邮箱（或 domain / sub）；是否使用了没有 email 的 service token；系统时钟偏差。Cloudflare Access 应用必须覆盖这个精确主机名。 |
+| Access 登录后仍是 401 / DSH 登录页 | 通常是 JWT 未通过：`audience` 是否复制了正确的 **AUD**；`teamDomain` 是否为同一个团队域；`allowedIdentities` 是否包含该邮箱（或 domain / sub）；系统时钟偏差。Access service token 不受支持（会被拒绝）。Cloudflare Access 应用必须覆盖这个精确主机名。 |
 | 访问域名 502 / 530 / 隧道没连上 | `cloudflared` 是否安装且路径正确（插件启动日志会报“找不到 cloudflared”）；token 文件内容是否正确且无多余换行；local 模式的 credentials 文件路径/权限；token 模式下 Dashboard 的 **Service URL** 是否等于 DSH 实际监听端口；手动运行 `cloudflared tunnel --loglevel info run ...` 看连接错误。 |
 | 桌面应用里提示找不到 cloudflared | GUI 的 PATH 往往不含 Homebrew：配置 `cloudflaredPath: /opt/homebrew/bin/cloudflared`（Intel 常见为 `/usr/local/bin/cloudflared`），或 `which cloudflared` 查实际路径。 |
 | 连接一段时间后重连一次 | Cloudflare Access 会话过期（`Session Duration`）属预期；刷新页面重新走 Access 登录。Cloudflare 也可能重启边缘节点断开 WebSocket；DSH 客户端会自动重连。本 DSH 版本 API Gateway 默认每 2 秒发 WebSocket Ping，空闲保活由它负责。 |
 | `dsh plugin ... add` 报 pnpm 找不到 | 给主机安装 pnpm（例如 `npm install -g pnpm`），或在 profile 里把 `pnpmCommand` 指向已有的 pnpm。桌面应用内 Plugins 页面不需要这一项。 |
+| DSH 被强杀（SIGKILL）/崩溃/断电后 `cloudflared` 可能还在跑 | 正常停用、卸载与 SIGTERM 退出会回收子进程；SIGKILL 等无法运行清理。用 `pgrep -fl cloudflared` 找到残留并 `kill <pid>`；需要硬保证时用 systemd/launchd 等外部 supervisor 管理 DSH 与 cloudflared。 |
 | 想换主机名/换隧道 | 改 `publicHostname`、Access 应用域名和 Tunnel 路由三处，并同步更新 `trustedHosts`；只改一处会导致 403/401 或路由不到。 |
 | 卸载后公网还能通 | 先停用（`enabled: false`）并重启再卸载插件；Cloudflare 侧的 Tunnel 路由和 Access 应用要自己在控制台删。 |
 
@@ -290,7 +291,7 @@ DSH_E2E=1 node scripts/e2e.mjs            # 安装本地目录；需要 DSH_NODE
 DSH_E2E=1 node scripts/e2e.mjs "github:chenpey/easy_suite#easydsh-plugin&path:/easydsh"
 ```
 
-`scripts/e2e.mjs` 会：用 openssl 生成 `127.0.0.1` 自签证书起一个本地 HTTPS JWKS 服务 → 在临时 Web profile 安装插件（本地目录或 Git spec）→ 写 profile patch 配置（临时 tunnel + 假 cloudflared）→ 启动真实 DSH web `--trusted-host dsh.example.test` → 断言无 JWT 401、合法 JWT 200、错 aud/iss/过期/身份等 401、错 Host 403、cookie 回退 200、本机 `?token=` 登录 302→Cookie→200、WS 有 JWT 101 / 无 JWT 401、短 exp 的 WS 到期关闭、local ingress 配置正确、DSH 退出后 cloudflared 退出且临时目录清理。它不验证真实 Cloudflare Access 登录或真实 Tunnel 连接（需要你的账号/域名）。
+`scripts/e2e.mjs` 会：用 openssl 生成 `127.0.0.1` 自签证书起一个本地 HTTPS JWKS 服务 → 在临时 Web profile 安装插件（本地目录或 Git spec）→ 写 profile patch 配置（临时 tunnel + 假 cloudflared）→ 启动真实 DSH web `--trusted-host dsh.example.test` → 断言无 JWT 401、合法 JWT 200、错 aud/iss/过期/身份等 401、错 Host 403、cookie 回退 200、本机 `?token=` 登录 303→Cookie→200、WS 有 JWT 101 / 无 JWT 401、短 exp 的 WS 在到期前保持打开并在到期后被服务端关闭（超时即判失败，不自行断开）、local ingress 配置正确、DSH 退出后 cloudflared 退出且临时目录清理。它不验证真实 Cloudflare Access 登录或真实 Tunnel 连接（需要你的账号/域名）。
 
 文件：
 
@@ -310,5 +311,6 @@ DSH_E2E=1 node scripts/e2e.mjs "github:chenpey/easy_suite#easydsh-plugin&path:/e
 - 未在真实 Cloudflare 环境验证 Access 登录/tunnel；上线前请按 §7 验收。Cloudflare 是否在 WebSocket 升级请求上带断言头、DSH 的 2 秒 Ping 是否足以避免边缘空闲关闭，取决于真实环境实测（代码对头/cookie 都支持）。
 - 没有自动更新 cloudflared，也没有自动创建/清理 Cloudflare 资源。
 - 仅支持 DSH 明文回环 HTTP 监听；`publicHostname` 只接受裸主机名（默认 443 端口）。
+- 建议使用较新的 cloudflared（例如 2025.4.0 或更新；`cloudflared --version` 查看）；插件只用到常规参数，未对旧版本做专项验证。
 
 MIT License。非 DeepSeek 或 Cloudflare 官方产品。

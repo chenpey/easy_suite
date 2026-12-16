@@ -250,13 +250,24 @@ async function main() {
   ws.close()
   assert.equal(await wsRejected(port, publicHeaders), 401, 'WebSocket without an Access JWT is refused')
 
-  const shortLived = sign(claims({ sub: 'expiring-user', exp: Math.floor(Date.now() / 1000) + 4 }))
+  const shortExpSeconds = Math.floor(Date.now() / 1000) + 4
+  const shortLived = sign(claims({ sub: 'expiring-user', exp: shortExpSeconds }))
   const expiringWs = await wsConnect(port, { ...publicHeaders, 'cf-access-jwt-assertion': shortLived })
-  const closed = new Promise((resolve) => expiringWs.once('close', (code) => resolve(code)))
-  const timer = setTimeout(() => expiringWs.terminate(), 9000)
-  await closed
-  clearTimeout(timer)
-  assert.equal(expiringWs.readyState, WebSocket.CLOSED, 'an admitted WebSocket closes when its Access token expires')
+  const tokenExpiresAt = shortExpSeconds * 1000
+  assert.equal(expiringWs.readyState, WebSocket.OPEN, 'the short-lived WebSocket is open before its token expires')
+  assert.ok(Date.now() < tokenExpiresAt, 'the expiry check must connect before the token expires')
+  const closedAt = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      expiringWs.terminate()
+      reject(new Error('the WebSocket stayed open after its Access token expired'))
+    }, 9000)
+    expiringWs.once('close', () => {
+      clearTimeout(timer)
+      resolve(Date.now())
+    })
+  })
+  assert.ok(closedAt >= tokenExpiresAt, `the WebSocket closed before the token expired (${closedAt} < ${tokenExpiresAt})`)
+  assert.equal((await request(port, { headers: { ...publicHeaders, 'cf-access-jwt-assertion': shortLived } })).status, 401, 'an expired token is rejected on a later request')
 
   const args = await waitFor(async () => {
     try { return (await fs.readFile(fakeArgs, 'utf8')).trim().split('\n') } catch { return undefined }

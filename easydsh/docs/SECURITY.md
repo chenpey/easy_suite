@@ -42,8 +42,9 @@ Token Provider.
 5. **Authorization allowlist**: one of `allowedIdentities` must match: exact
    email (case-insensitive), `@domain` against the email domain, or
    `sub:<subject>` against the JWT `sub`. Entries are validated when the plugin
-   is enabled and at least one is required. Service tokens without `email` are
-   rejected unless their `sub` is explicitly listed.
+   is enabled and at least one is required. Cloudflare Access **service
+   tokens are not supported**: their JWT has an empty `sub` and no `email`, so
+   the `sub` requirement rejects them before the allowlist is consulted.
 6. **Sessions**: one Peer per `iss|aud|sub|iat|exp` login. It is reused for the
    same Access login; a new token (new `iat`) starts a new Peer. At most 32
    sessions are cached; when full, the earliest-expiring Peer is fully released
@@ -92,6 +93,11 @@ identity.
   uptime; stopping or unloading does not restart it. If the child cannot be
   confirmed exited it is terminated twice, a warning is logged, and the
   temporary directory is intentionally kept (not removed while in use).
+- Normal stop/unload and DSH SIGTERM run the cleanup effect. A DSH **SIGKILL,
+  crash, fatal OOM or power loss** cannot run it, so a cloudflared child may
+  survive with its tunnel credentials. Check `pgrep -fl cloudflared` and stop a
+  leftover process manually; for a hard guarantee run DSH (and cloudflared)
+  under an external supervisor such as systemd or launchd.
 - The plugin only supports DSH's plain-HTTP loopback listener. If DSH serves
   TLS itself (`--tls-cert`/`--tls-key`), activation is refused: the loopback
   certificate would not match the public hostname and cloudflared would
