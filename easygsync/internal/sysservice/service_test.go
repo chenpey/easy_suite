@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -839,8 +840,9 @@ func TestDarwinRemoverStartUsesBootstrap(t *testing.T) {
 		if !fake.loaded {
 			t.Fatal("job is not loaded after Start")
 		}
-		if !fake.hasCall("launchctl bootstrap gui/501 " + plist) {
-			t.Fatalf("calls = %v, want launchctl bootstrap with the plist path", fake.calls)
+		wantCall := fmt.Sprintf("launchctl bootstrap gui/%d %s", os.Getuid(), plist)
+		if !fake.hasCall(wantCall) {
+			t.Fatalf("calls = %v, want %s", fake.calls, wantCall)
 		}
 	})
 
