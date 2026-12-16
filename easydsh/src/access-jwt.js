@@ -1,0 +1,303 @@
+/**
+ * Cloudflare Access application-token verification and JWKS caching.
+ *
+ * The verification path is synchronous because DSH's ConnectionAuthentication
+ * providers are synchronous; only the JWKS fetch is asynchronous.
+ */
+import { createPublicKey, verify as verifySignature } from 'node:crypto'
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/
+const MAX_JWKS_BYTES = 64 * 1024
+const MAX_JWKS_KEYS = 16
+const EMAIL_ENTRY = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const DOMAIN_ENTRY = /^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
+const SUB_ENTRY = /^sub:\S+$/
+
+/**
+ * Normalize the configured team domain to its https origin.
+ * The issuer and the JWKS URL are both derived from this value.
+ * @param raw - configured team domain, with or without the https scheme.
+ */
+export function normalizeIssuer(raw) {
+  let value = String(raw ?? '').trim()
+  if (value === '') throw new Error('teamDomain 必填，例如 https://your-team.cloudflareaccess.com')
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = `https://${value}`
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error('teamDomain 必须是有效的 https 地址')
+  }
+  if (url.protocol !== 'https:') throw new Error('teamDomain 必须使用 https')
+  if (url.username !== '' || url.password !== '') throw new Error('teamDomain 不能包含用户名或密码')
+  if (!url.hostname.includes('.')) throw new Error('teamDomain 必须是完整域名（例如 your-team.cloudflareaccess.com）')
+  return url.origin
+}
+
+function decodeJsonSegment(segment) {
+  if (typeof segment !== 'string' || !BASE64URL.test(segment)) return undefined
+  try {
+    const value = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'))
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Decode an unverified JWT. Returns undefined when the shape is not three base64url JSON segments.
+ * @param token - compact JWS text.
+ */
+export function decodeJwt(token) {
+  if (typeof token !== 'string') return undefined
+  const parts = token.trim().split('.')
+  if (parts.length !== 3 || !BASE64URL.test(parts[2])) return undefined
+  const header = decodeJsonSegment(parts[0])
+  const payload = decodeJsonSegment(parts[1])
+  if (header === undefined || payload === undefined) return undefined
+  return {
+    header,
+    payload,
+    signingInput: `${parts[0]}.${parts[1]}`,
+    signature: Buffer.from(parts[2], 'base64url'),
+  }
+}
+
+/**
+ * Verify one Access application token against cached JWKS keys.
+ * @param token - `Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie value.
+ * @param options - expected issuer/audience, cached public keys and clock policy.
+ * @returns `{ ok: true, claims }` or `{ ok: false, reason, unknownKid? }`; never logs the token.
+ */
+export function verifyAccessJwt(token, { issuer, audience, clockSkewSeconds = 30, keys, now = Date.now() }) {
+  const decoded = decodeJwt(token)
+  if (decoded === undefined) return { ok: false, reason: 'malformed' }
+  const { header, payload } = decoded
+
+  if (header.alg !== 'RS256') return { ok: false, reason: 'algorithm' }
+  if (typeof header.kid !== 'string' || header.kid === '') return { ok: false, reason: 'key-id' }
+  const key = keys.get(header.kid)
+  if (key === undefined) return { ok: false, reason: 'unknown-key', unknownKid: true }
+
+  let signatureValid = false
+  try {
+    signatureValid = verifySignature('RSA-SHA256', Buffer.from(decoded.signingInput), key, decoded.signature)
+  } catch {
+    signatureValid = false
+  }
+  if (!signatureValid) return { ok: false, reason: 'signature' }
+
+  const expectedIssuer = normalizeIssuer(issuer)
+  const claimIssuer = typeof payload.iss === 'string' ? payload.iss.replace(/\/+$/, '') : ''
+  if (claimIssuer !== expectedIssuer) return { ok: false, reason: 'issuer' }
+
+  const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
+  if (!audiences.includes(audience)) return { ok: false, reason: 'audience' }
+  if (typeof payload.sub !== 'string' || payload.sub === '') return { ok: false, reason: 'subject' }
+
+  const skewMs = clockSkewSeconds * 1000
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return { ok: false, reason: 'expiry' }
+  if (now >= payload.exp * 1000 + skewMs) return { ok: false, reason: 'expired' }
+  if (payload.nbf !== undefined) {
+    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) return { ok: false, reason: 'not-before' }
+    if (now < payload.nbf * 1000 - skewMs) return { ok: false, reason: 'not-before' }
+  }
+  if (payload.iat !== undefined) {
+    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return { ok: false, reason: 'issued-at' }
+    if (now < payload.iat * 1000 - skewMs) return { ok: false, reason: 'issued-at' }
+  }
+  return { ok: true, claims: payload }
+}
+
+/**
+ * Validate one `allowedIdentities` entry: full email, `@domain`, or `sub:<subject>`.
+ * @param entry - user-configured allowlist entry.
+ */
+export function isAllowedIdentityEntry(entry) {
+  return typeof entry === 'string' && (EMAIL_ENTRY.test(entry) || DOMAIN_ENTRY.test(entry) || SUB_ENTRY.test(entry))
+}
+
+/**
+ * Whether verified claims match the configured allowlist.
+ * @param claims - verified JWT payload.
+ * @param allowedIdentities - non-empty validated allowlist.
+ */
+export function isIdentityAllowed(claims, allowedIdentities) {
+  const email = typeof claims.email === 'string' ? claims.email : ''
+  const at = email.lastIndexOf('@')
+  const domain = at > 0 ? email.slice(at + 1).toLowerCase() : ''
+  const sub = typeof claims.sub === 'string' ? claims.sub : ''
+  for (const entry of allowedIdentities) {
+    const value = String(entry).trim()
+    if (value === '') continue
+    if (value.startsWith('@')) {
+      if (domain !== '' && domain === value.slice(1).toLowerCase()) return true
+    } else if (value.startsWith('sub:')) {
+      if (sub !== '' && sub === value.slice(4)) return true
+    } else if (email !== '' && email.toLowerCase() === value.toLowerCase()) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Parse a JWKS document into kid -> RSA public key.
+ * @param document - parsed `/cdn-cgi/access/certs` JSON.
+ */
+export function parseJwks(document) {
+  if (document === null || typeof document !== 'object' || !Array.isArray(document.keys)) {
+    throw new Error('JWKS 响应缺少 keys 数组')
+  }
+  const keys = new Map()
+  for (const jwk of document.keys.slice(0, MAX_JWKS_KEYS)) {
+    if (jwk === null || typeof jwk !== 'object' || jwk.kty !== 'RSA') continue
+    if (typeof jwk.kid !== 'string' || jwk.kid === '') continue
+    if (jwk.use !== undefined && jwk.use !== 'sig') continue
+    if (jwk.alg !== undefined && jwk.alg !== 'RS256') continue
+    try {
+      keys.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }))
+    } catch {
+      // A malformed single key must not discard its healthy siblings.
+    }
+  }
+  if (keys.size === 0) throw new Error('JWKS 中没有可用的 RS256 公钥')
+  return keys
+}
+
+/**
+ * Fetch and parse one team's Access signing keys.
+ * @param issuer - normalized team origin.
+ * @param options - fetch implementation (tests) and deadline.
+ */
+export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
+  const response = await fetchImpl(`${issuer}/cdn-cgi/access/certs`, {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!response.ok) throw new Error(`JWKS 请求失败（HTTP ${response.status}）`)
+  const text = await response.text()
+  if (text.length > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
+  let document
+  try {
+    document = JSON.parse(text)
+  } catch {
+    throw new Error('JWKS 响应不是 JSON')
+  }
+  return parseJwks(document)
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Holds Access signing keys across requests. Refreshes periodically and after
+ * an unknown kid; never replaces good keys with a failed refresh.
+ */
+export class JwksCache {
+  #issuer
+  #fetchImpl
+  #logger
+  #now
+  #refreshIntervalMs
+  #retryMs
+  #minRefreshIntervalMs
+  #timeoutMs
+  #keys = new Map()
+  #timer
+  #inFlight
+  #stopped = false
+  #generation = 0
+  #lastAttempt = 0
+
+  constructor({
+    issuer,
+    fetchImpl = globalThis.fetch,
+    logger,
+    now = Date.now,
+    refreshIntervalMs = 6 * 60 * 60 * 1000,
+    retryMs = 60 * 1000,
+    minRefreshIntervalMs = 15 * 1000,
+    timeoutMs = 5000,
+  }) {
+    this.#issuer = normalizeIssuer(issuer)
+    this.#fetchImpl = fetchImpl
+    this.#logger = logger
+    this.#now = now
+    this.#refreshIntervalMs = refreshIntervalMs
+    this.#retryMs = retryMs
+    this.#minRefreshIntervalMs = minRefreshIntervalMs
+    this.#timeoutMs = timeoutMs
+  }
+
+  /** Last successfully loaded keys, kid -> KeyObject. */
+  get keys() {
+    return this.#keys
+  }
+
+  /**
+   * Refresh keys. Concurrent callers share one request. Resolves false on failure.
+   * @returns whether the cache was updated by this call.
+   */
+  refresh() {
+    if (this.#stopped) return Promise.resolve(false)
+    if (this.#inFlight !== undefined) return this.#inFlight
+    this.#lastAttempt = this.#now()
+    const generation = this.#generation
+    const run = (async () => {
+      try {
+        const keys = await fetchJwks(this.#issuer, { fetchImpl: this.#fetchImpl, timeoutMs: this.#timeoutMs })
+        if (this.#stopped || generation !== this.#generation) return false
+        this.#keys = keys
+        this.#schedule(this.#refreshIntervalMs)
+        return true
+      } catch (error) {
+        if (this.#stopped || generation !== this.#generation) return false
+        const kept = this.#keys.size > 0 ? '保留旧公钥' : '稍后重试'
+        this.#logger?.warn?.(`cloudflare-remote: JWKS 拉取失败（${errorMessage(error)}），${kept}`)
+        this.#schedule(this.#keys.size > 0 ? this.#refreshIntervalMs : this.#retryMs)
+        return false
+      }
+    })()
+    this.#inFlight = run
+    const clear = () => {
+      if (this.#inFlight === run) this.#inFlight = undefined
+    }
+    run.then(clear, clear)
+    return run
+  }
+
+  /** Ask for an early refresh after an unknown kid; throttled by the minimum interval. */
+  maybeRefresh() {
+    if (this.#stopped || this.#inFlight !== undefined) return
+    if (this.#now() - this.#lastAttempt < this.#minRefreshIntervalMs) return
+    void this.refresh().catch((error) => {
+      this.#logger?.warn?.('cloudflare-remote: JWKS 刷新异常', error)
+    })
+  }
+
+  /** Stop timers and ignore any in-flight response. Terminal for this cache. */
+  stop() {
+    this.#stopped = true
+    this.#generation += 1
+    if (this.#timer !== undefined) {
+      clearTimeout(this.#timer)
+      this.#timer = undefined
+    }
+    this.#inFlight = undefined
+  }
+
+  #schedule(delay) {
+    if (this.#timer !== undefined) clearTimeout(this.#timer)
+    if (this.#stopped) return
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined
+      void this.refresh().catch((error) => {
+        this.#logger?.warn?.('cloudflare-remote: JWKS 刷新异常', error)
+      })
+    }, delay)
+    this.#timer.unref?.()
+  }
+}

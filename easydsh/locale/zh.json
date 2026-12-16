@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cloudflare 远程访问",
+    "description": "通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI：在本机校验 Access JWT 并作为 DSH owner 会话，同时托管 cloudflared 进程。配置写在 profile 的 cordis.patch.yml；通过 Access 的身份拥有完整 owner 权限。完整配置与 Cloudflare 侧步骤见 README。"
+  }
+}

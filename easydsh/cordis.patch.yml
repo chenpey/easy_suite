@@ -1,0 +1,3 @@
+- insert:
+    - id: cloudflare-remote
+      name: dsh-cloudflare-remote
