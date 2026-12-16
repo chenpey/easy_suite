@@ -369,6 +369,15 @@ try {
   process.exitCode = 1
 } finally {
   if (dsh && dsh.exitCode === null) dsh.kill('SIGKILL')
+  const pidText = await fs.readFile(join(work, 'fake-pid.txt'), 'utf8').catch(() => '')
+  const leftoverPid = Number(pidText.trim())
+  if (Number.isInteger(leftoverPid) && leftoverPid > 0 && leftoverPid !== process.pid) {
+    try {
+      process.kill(leftoverPid, 'SIGKILL')
+    } catch (error) {
+      if (error?.code !== 'ESRCH') console.error('could not stop a leftover fake cloudflared process', error)
+    }
+  }
   jwksServer?.close()
   await fs.rm(work, { recursive: true, force: true }).catch(() => {})
 }

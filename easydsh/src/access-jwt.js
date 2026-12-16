@@ -179,8 +179,7 @@ export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutM
   if (!response.ok) throw new Error(`JWKS 请求失败（HTTP ${response.status}）`)
   const declaredLength = Number(response.headers?.get?.('content-length'))
   if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
-  const text = await response.text()
-  if (Buffer.byteLength(text, 'utf8') > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
+  const text = await readBoundedBody(response)
   let document
   try {
     document = JSON.parse(text)
@@ -188,6 +187,36 @@ export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutM
     throw new Error('JWKS 响应不是 JSON')
   }
   return parseJwks(document)
+}
+
+/**
+ * Read a response body without ever buffering more than MAX_JWKS_BYTES.
+ * Streaming bodies are cancelled at the cap; a mock/plain response without a
+ * body stream falls back to text() followed by the same byte check.
+ * @param response - fetch Response (or a test double with body/text).
+ */
+async function readBoundedBody(response) {
+  const body = response.body
+  if (body !== null && body !== undefined && typeof body.getReader === 'function') {
+    const reader = body.getReader()
+    const chunks = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = Buffer.from(value)
+      total += chunk.byteLength
+      if (total > MAX_JWKS_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('JWKS 响应过大')
+      }
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  }
+  const text = await response.text()
+  if (Buffer.byteLength(text, 'utf8') > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
+  return text
 }
 
 function errorMessage(error) {

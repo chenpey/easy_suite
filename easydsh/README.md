@@ -260,7 +260,7 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
 - **会话**：每个 `iss|aud|sub|iat|exp` 登录一个 owner Peer（上限 32 个，超出淘汰最早到期者并释放其 socket）；Peer 在 `exp` 到期时被 dispose，已建立的 WebSocket 会关闭。停用/卸载插件释放全部 Peer/socket。外部提前 abort 的 Peer 会被清理。
 - **不在 DSH Devices 页显示**：这些 Peer 不是 Token/Remote 设备登录，无法在 DSH 里逐个设备登出。撤销方式：Cloudflare 侧结束该用户会话/改策略（新请求被 Access 拒绝）、改 `allowedIdentities` 后重载插件、设 `enabled:false`/停用插件，或停 DSH。
 - 需要“仅本机可访问”的敏感工作区请考虑不暴露；更敏感场景用 WireGuard/Headscale 等端到端组网（Cloudflare 边缘不解密）。
-- 本插件只支持 DSH 的明文回环 HTTP 监听（`--tls-cert`/`--tls-key` 启用时会拒绝启用，避免 cloudflared 对证书不匹配的回环地址返回 502）。TLS 由 Cloudflare 边缘终止。
+- 本插件要求 DSH 使用明文 HTTP 监听（`--tls-cert`/`--tls-key` 启用时会拒绝启用，避免 cloudflared 对证书不匹配的回环地址返回 502）；强烈建议只绑定 127.0.0.1（插件检查协议，但不强制校验绑定地址）。TLS 由 Cloudflare 边缘终止。
 - 不支持多用户隔离、路径/接口级 WAF 或只读角色。
 
 完整的威胁模型与限制见 [docs/SECURITY.md](docs/SECURITY.md)。
@@ -310,7 +310,7 @@ DSH_E2E=1 node scripts/e2e.mjs "github:chenpey/easy_suite#easydsh-plugin&path:/e
 - 只验证了 DSH `0.3.0-rc.2` 的 Web profile（macOS）；Desktop 实跑与 Windows 未验证。
 - 未在真实 Cloudflare 环境验证 Access 登录/tunnel；上线前请按 §7 验收。Cloudflare 是否在 WebSocket 升级请求上带断言头、DSH 的 2 秒 Ping 是否足以避免边缘空闲关闭，取决于真实环境实测（代码对头/cookie 都支持）。
 - 没有自动更新 cloudflared，也没有自动创建/清理 Cloudflare 资源。
-- 仅支持 DSH 明文回环 HTTP 监听；`publicHostname` 只接受裸主机名（默认 443 端口）。
+- 仅支持 DSH 明文 HTTP 监听（建议只绑定 127.0.0.1；插件不强制校验绑定地址）；`publicHostname` 只接受裸主机名（默认 443 端口）。
 - 建议使用较新的 cloudflared（例如 2025.4.0 或更新；`cloudflared --version` 查看）；插件只用到常规参数，未对旧版本做专项验证。
 
 MIT License。非 DeepSeek 或 Cloudflare 官方产品。

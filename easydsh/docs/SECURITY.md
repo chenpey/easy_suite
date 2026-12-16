@@ -98,10 +98,11 @@ identity.
   survive with its tunnel credentials. Check `pgrep -fl cloudflared` and stop a
   leftover process manually; for a hard guarantee run DSH (and cloudflared)
   under an external supervisor such as systemd or launchd.
-- The plugin only supports DSH's plain-HTTP loopback listener. If DSH serves
-  TLS itself (`--tls-cert`/`--tls-key`), activation is refused: the loopback
-  certificate would not match the public hostname and cloudflared would
-  return 502. Let Cloudflare terminate TLS.
+- The plugin requires DSH's plain-HTTP listener; bind it to loopback (the
+  plugin checks `protocol === 'http:'` but does not enforce the bind address).
+  If DSH serves TLS itself (`--tls-cert`/`--tls-key`), activation is refused:
+  the loopback certificate would not match the public hostname and cloudflared
+  would return 502. Let Cloudflare terminate TLS.
 
 ## Deliberate limitations
 

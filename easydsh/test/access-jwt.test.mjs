@@ -231,3 +231,19 @@ test('JWKS response size is bounded before parsing', async () => {
   await assert.rejects(fetchJwks(ISSUER, { fetchImpl: async () => declared }), /过大/)
   await assert.rejects(fetchJwks(ISSUER, { fetchImpl: async () => response('x'.repeat(70_000)) }), /过大/)
 })
+
+test('a chunked JWKS response is cancelled at the byte cap before it is fully buffered', async () => {
+  let produced = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      const chunk = new Uint8Array(8 * 1024).fill(120)
+      produced += chunk.byteLength
+      controller.enqueue(chunk)
+    },
+  }, { highWaterMark: 0 })
+  await assert.rejects(
+    fetchJwks(ISSUER, { fetchImpl: async () => ({ ok: true, status: 200, headers: new Headers(), body }) }),
+    /过大/,
+  )
+  assert.ok(produced <= 64 * 1024 + 8 * 1024, `the reader stopped after crossing the cap (produced ${produced})`)
+})

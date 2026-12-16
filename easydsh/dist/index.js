@@ -133,8 +133,7 @@ async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5e3
   if (!response.ok) throw new Error(`JWKS \u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${response.status}\uFF09`);
   const declaredLength = Number(response.headers?.get?.("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+  const text = await readBoundedBody(response);
   let document;
   try {
     document = JSON.parse(text);
@@ -142,6 +141,29 @@ async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5e3
     throw new Error("JWKS \u54CD\u5E94\u4E0D\u662F JSON");
   }
   return parseJwks(document);
+}
+async function readBoundedBody(response) {
+  const body = response.body;
+  if (body !== null && body !== void 0 && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.byteLength;
+      if (total > MAX_JWKS_BYTES) {
+        await reader.cancel().catch(() => void 0);
+        throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+  return text;
 }
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
