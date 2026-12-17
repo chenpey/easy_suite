@@ -5,22 +5,30 @@
  * providers are synchronous; only the JWKS fetch is asynchronous.
  */
 import { createPublicKey, verify as verifySignature } from 'node:crypto'
+import { errorMessage } from './errors.js'
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/
+const MAX_TOKEN_LENGTH = 8 * 1024
 const MAX_JWKS_BYTES = 64 * 1024
 const MAX_JWKS_KEYS = 16
 const EMAIL_ENTRY = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DOMAIN_ENTRY = /^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 const SUB_ENTRY = /^sub:\S+$/
+const MAX_CLOCK_SKEW_SECONDS = 120
 
 /**
  * Normalize the configured team domain to its https origin.
  * The issuer and the JWKS URL are both derived from this value.
- * @param raw - configured team domain, with or without the https scheme.
+ * A bare team name (`your-team`) is shorthand for `your-team.cloudflareaccess.com`.
+ * @param raw - configured team name or team domain, with or without the https scheme.
  */
 export function normalizeIssuer(raw) {
   let value = String(raw ?? '').trim()
   if (value === '') throw new Error('teamDomain 必填，例如 https://your-team.cloudflareaccess.com')
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value) && value.toLowerCase() !== 'localhost'
+    && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value)) {
+    value = `${value}.cloudflareaccess.com`
+  }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = `https://${value}`
   let url
   try {
@@ -30,8 +38,16 @@ export function normalizeIssuer(raw) {
   }
   if (url.protocol !== 'https:') throw new Error('teamDomain 必须使用 https')
   if (url.username !== '' || url.password !== '') throw new Error('teamDomain 不能包含用户名或密码')
-  if (!url.hostname.includes('.')) throw new Error('teamDomain 必须是完整域名（例如 your-team.cloudflareaccess.com）')
-  return url.origin
+  if (url.port !== '') throw new Error('teamDomain 必须使用标准 https 端口 443')
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
+  if (hostname.includes(':') || /^\d+(?:\.\d+){3}$/.test(hostname)) {
+    throw new Error('teamDomain 必须是 DNS 域名，不能是 IP 地址')
+  }
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    throw new Error('teamDomain 不能是 loopback 主机名')
+  }
+  if (!hostname.includes('.')) throw new Error('teamDomain 必须是完整域名（例如 your-team.cloudflareaccess.com）')
+  return `https://${hostname}`
 }
 
 function decodeJsonSegment(segment) {
@@ -50,7 +66,9 @@ function decodeJsonSegment(segment) {
  */
 export function decodeJwt(token) {
   if (typeof token !== 'string') return undefined
-  const parts = token.trim().split('.')
+  const compact = token.trim()
+  if (compact === '' || compact.length > MAX_TOKEN_LENGTH) return undefined
+  const parts = compact.split('.')
   if (parts.length !== 3 || !BASE64URL.test(parts[2])) return undefined
   const header = decodeJsonSegment(parts[0])
   const payload = decodeJsonSegment(parts[1])
@@ -65,11 +83,18 @@ export function decodeJwt(token) {
 
 /**
  * Verify one Access application token against cached JWKS keys.
+ * shortcut: verify every request (no verified-token cache), revisit only if
+ * profiling shows RSA verification dominates under high concurrency.
  * @param token - `Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie value.
  * @param options - expected issuer/audience, cached public keys and clock policy.
  * @returns `{ ok: true, claims }` or `{ ok: false, reason, unknownKid? }`; never logs the token.
  */
 export function verifyAccessJwt(token, { issuer, audience, clockSkewSeconds = 30, keys, now = Date.now() }) {
+  if (typeof audience !== 'string' || audience.trim() === '') return { ok: false, reason: 'audience' }
+  if (typeof clockSkewSeconds !== 'number' || !Number.isFinite(clockSkewSeconds)
+    || clockSkewSeconds < 0 || clockSkewSeconds > MAX_CLOCK_SKEW_SECONDS) {
+    return { ok: false, reason: 'clock-skew' }
+  }
   const decoded = decodeJwt(token)
   if (decoded === undefined) return { ok: false, reason: 'malformed' }
   const { header, payload } = decoded
@@ -119,10 +144,13 @@ export function isAllowedIdentityEntry(entry) {
 
 /**
  * Whether verified claims match the configured allowlist.
+ * An empty allowlist accepts every identity that Cloudflare Access admitted
+ * for this application (verified issuer, audience and signature).
  * @param claims - verified JWT payload.
- * @param allowedIdentities - non-empty validated allowlist.
+ * @param allowedIdentities - validated allowlist; empty means "any Access identity".
  */
 export function isIdentityAllowed(claims, allowedIdentities) {
+  if (!Array.isArray(allowedIdentities) || allowedIdentities.length === 0) return true
   const email = typeof claims.email === 'string' ? claims.email : ''
   const at = email.lastIndexOf('@')
   const domain = at > 0 ? email.slice(at + 1).toLowerCase() : ''
@@ -156,7 +184,9 @@ export function parseJwks(document) {
     if (jwk.use !== undefined && jwk.use !== 'sig') continue
     if (jwk.alg !== undefined && jwk.alg !== 'RS256') continue
     try {
-      keys.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }))
+      const key = createPublicKey({ key: jwk, format: 'jwk' })
+      if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) continue
+      keys.set(jwk.kid, key)
     } catch {
       // A malformed single key must not discard its healthy siblings.
     }
@@ -176,9 +206,15 @@ export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutM
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (!response.ok) throw new Error(`JWKS 请求失败（HTTP ${response.status}）`)
+  if (!response.ok) {
+    await discardBody(response)
+    throw new Error(`JWKS 请求失败（HTTP ${response.status}）`)
+  }
   const declaredLength = Number(response.headers?.get?.('content-length'))
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error('JWKS 响应过大')
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) {
+    await discardBody(response)
+    throw new Error('JWKS 响应过大')
+  }
   const text = await readBoundedBody(response)
   let document
   try {
@@ -187,6 +223,14 @@ export async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutM
     throw new Error('JWKS 响应不是 JSON')
   }
   return parseJwks(document)
+}
+
+async function discardBody(response) {
+  try {
+    await response.body?.cancel?.()
+  } catch {
+    // Cancelling an already-consumed/absent body is best-effort.
+  }
 }
 
 /**
@@ -219,10 +263,6 @@ async function readBoundedBody(response) {
   return text
 }
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /**
  * Holds Access signing keys across requests. Refreshes periodically and after
  * an unknown kid; never replaces good keys with a failed refresh.
@@ -236,7 +276,9 @@ export class JwksCache {
   #retryMs
   #minRefreshIntervalMs
   #timeoutMs
+  #maxStaleMs
   #keys = new Map()
+  #keysFetchedAt = 0
   #timer
   #inFlight
   #stopped = false
@@ -252,6 +294,7 @@ export class JwksCache {
     retryMs = 60 * 1000,
     minRefreshIntervalMs = 15 * 1000,
     timeoutMs = 5000,
+    maxStaleMs = 24 * 60 * 60 * 1000,
   }) {
     this.#issuer = normalizeIssuer(issuer)
     this.#fetchImpl = fetchImpl
@@ -261,10 +304,16 @@ export class JwksCache {
     this.#retryMs = retryMs
     this.#minRefreshIntervalMs = minRefreshIntervalMs
     this.#timeoutMs = timeoutMs
+    this.#maxStaleMs = maxStaleMs
   }
 
   /** Last successfully loaded keys, kid -> KeyObject. */
   get keys() {
+    if (this.#keys.size > 0 && this.#now() - this.#keysFetchedAt > this.#maxStaleMs) {
+      this.#keys = new Map()
+      this.#logger?.warn?.('cloudflare-remote: JWKS 公钥缓存超过最长陈旧期，已清空并触发刷新')
+      this.maybeRefresh()
+    }
     return this.#keys
   }
 
@@ -282,12 +331,18 @@ export class JwksCache {
         const keys = await fetchJwks(this.#issuer, { fetchImpl: this.#fetchImpl, timeoutMs: this.#timeoutMs })
         if (this.#stopped || generation !== this.#generation) return false
         this.#keys = keys
+        this.#keysFetchedAt = this.#now()
         this.#schedule(this.#refreshIntervalMs)
         return true
       } catch (error) {
         if (this.#stopped || generation !== this.#generation) return false
-        const kept = this.#keys.size > 0 ? '保留旧公钥' : '稍后重试'
-        this.#logger?.warn?.(`cloudflare-remote: JWKS 拉取失败（${errorMessage(error)}），${kept}`)
+        if (this.#keys.size > 0 && this.#now() - this.#keysFetchedAt > this.#maxStaleMs) {
+          this.#keys = new Map()
+          this.#logger?.warn?.(`cloudflare-remote: JWKS 拉取失败（${errorMessage(error)}），旧公钥已超过最长陈旧期并清空`)
+        } else {
+          const kept = this.#keys.size > 0 ? '保留旧公钥' : '稍后重试'
+          this.#logger?.warn?.(`cloudflare-remote: JWKS 拉取失败（${errorMessage(error)}），${kept}`)
+        }
         this.#schedule(this.#retryMs)
         return false
       }

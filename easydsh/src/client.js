@@ -4,14 +4,17 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useState } = React
+    const { useCallback, useEffect, useRef, useState } = React
 
     const NS = 'cloudflareRemote'
     const API = 'cloudflare-remote/api/config'
+    const PROVISION_API = 'cloudflare-remote/api/provision'
     const PAGE_KEY = 'dsh-cloudflare-remote#cloudflare-remote'
+    const GUIDE_URL = 'https://github.com/chenpey/easy_suite/tree/easydsh-plugin/easydsh#手动配置可选'
+    const PREP_URL = 'https://github.com/chenpey/easy_suite/blob/easydsh-plugin/easydsh/docs/preparation-guide.md'
 
     const zh = {
-      summary: '通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI（JWT 鉴权与 cloudflared 托管）。',
+      summary: '通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI。',
       loading: '正在读取配置…',
       loadFailed: '读取配置失败',
       retry: '重试',
@@ -19,50 +22,76 @@ window.__ModuleLoader__.load({
       saving: '保存中…',
       saved: '已保存，插件已重新加载。',
       tokenCleared: '已清除保存在 DSH Credentials 中的 Tunnel Token。',
+      apiTokenCleared: '已清除保存在 DSH Credentials 中的 Cloudflare API Token。',
+      clearApiToken: '清除已保存的 API Token',
+      clearApiTokenConfirm: '只清除保存在 DSH Credentials 中的 Cloudflare API Token？其它配置不会改变。',
+      resetForm: '放弃修改',
+      clockSkewInvalid: '时钟偏差必须是 0–120 之间的数字。',
       saveFailed: '保存失败',
-      sectionAccess: '访问入口',
-      sectionTunnel: 'Tunnel 与 cloudflared',
+      sectionGuide: '快速开始',
+      guideIntro: '先在 Cloudflare 准备域名和 API Token（权限见《前置准备手册》），然后：',
+      guideStep1: '「公网主机名」推荐使用 dsh.你的域名，例如 dsh.example.com。留空也可以：Token 只能访问一个 Zone 时，自动配置会使用 dsh.<该 Zone>。',
+      guideStep2: '在「一键配置」粘贴 Cloudflare API Token，点「自动配置并启用」。插件会创建 Access 应用与 Allow 策略、Tunnel、路由和 DNS 记录，并自动填好团队域、AUD、Tunnel Token。',
+      guideStep3: '打开公网主机名，用 Cloudflare Access 登录后即可进入 DSH。',
+      guideLink: '打开《前置准备手册》',
+      manualGuideLink: '手动配置步骤（带截图）',
+      sectionAuto: '一键配置',
+      autoIntro: '只需公网主机名和 Cloudflare API Token。点一下，插件会在 Cloudflare 创建或复用 Access 应用、Tunnel 与 DNS 记录，并自动保存启用。',
+      apiToken: 'Cloudflare API Token',
+      apiTokenHint: '在 Cloudflare 控制台创建，所需权限见《前置准备手册》。保存或自动配置时存入 DSH Credentials。',
+      apiTokenPlaceholderEmpty: '粘贴 Cloudflare API Token',
+      apiTokenPlaceholderKeep: '已保存；留空则继续使用',
+      provision: '自动配置并启用',
+      provisioning: '正在配置 Cloudflare…',
+      provisioned: '已自动配置 Cloudflare，并保存、启用了远程访问。',
+      provisionedReused: '已自动配置 Cloudflare，并保存、启用了远程访问。已有的 Access 应用保留其现有策略；如果登录被拒绝，请在 Cloudflare 确认该应用的 Access policy。',
+      provisionedReusedPolicies: '已自动配置 Cloudflare，并保存、启用了远程访问。已有的 Access 应用保留其现有策略，本次填写的「允许的身份」未同步到 Cloudflare；请在 Cloudflare 确认该应用的 Access policy。',
+      provisionedOwnerEmail: 'Allow 策略已放行 Cloudflare 账号邮箱：',
+      provisionTokenFailed: 'Cloudflare 已配置并启用，但 API Token 未能保存到 DSH Credentials。输入框已保留 Token，请直接点「保存」再试一次。',
+      provisionFailed: '自动配置失败',
+      sectionAccess: 'Access 应用',
+      sectionTunnel: 'Tunnel',
+      advancedSummary: '高级选项',
       enabled: '启用远程访问',
-      enabledHint: '关闭时保留配置，但不注册鉴权也不启动隧道。',
-      publicHostname: '公网主机名',
-      publicHostnameHint: '例如 dsh.example.com。必须与 Cloudflare Access 应用和 Tunnel 路由一致；不含 https://、端口或路径。',
-      teamDomain: 'Team Domain',
-      teamDomainHint: 'Zero Trust 团队域，例如 https://your-team.cloudflareaccess.com。',
-      audience: 'Application Audience (AUD)',
-      audienceHint: 'Access 应用的 AUD Tag，在应用的 Additional settings 中复制。',
-      allowedIdentities: '允许的身份',
-      allowedIdentitiesHint: '每行一个：完整邮箱、@域名，或 sub:<subject>（用户 token）。至少一项。Access service token 不支持。',
+      enabledHint: '勾选后保存即启用；取消勾选并保存可暂停远程访问。',
+      publicHostname: '公网主机名（Public hostname）',
+      publicHostnameHint: '推荐使用 dsh.你的域名，例如 dsh.example.com。留空时，如果 Token 只可访问一个 Zone，自动配置会使用 dsh.<该 Zone>。与 Access 的 Public hostname 相同；也可以粘贴 https://dsh.example.com。',
+      teamDomain: '团队域（Team domain）',
+      teamDomainHint: 'Zero Trust → Settings → Team domain 的 Full domain。只填团队名也可以，例如 your-team。',
+      audience: 'Application Audience (AUD) Tag',
+      audienceHint: 'Access 应用 → Additional settings → AUD tag → Token → 复制。',
+      allowedIdentities: '允许的身份（可选）',
+      allowedIdentitiesHint: '每行一项：完整邮箱、@域名 或 sub:<subject>。留空时接受这个 Access 应用允许的全部登录用户；自动配置新建 Access 应用时会用 Cloudflare 账号邮箱创建 Allow 策略。一键配置的 Access 策略支持完整邮箱和 @域名，sub: 项请用手动配置。',
       tunnelMode: 'Tunnel 模式',
-      tunnelModeHint: 'token：在 Cloudflare 控制台创建 Tunnel 并填写 Tunnel Token；local：使用 cloudflared CLI 创建的 Tunnel 与 credentials 文件。',
+      tunnelModeHint: '一般保持 Token（控制台创建的 Tunnel）。Local 适用于用 cloudflared CLI 创建的 Tunnel。',
       modeToken: 'Token（控制台 Tunnel）',
       modeLocal: 'Local（cloudflared CLI）',
       tunnelToken: 'Tunnel Token',
       tokenPlaceholderEmpty: '粘贴 Cloudflare Tunnel token',
       tokenPlaceholderKeep: '已配置；留空则保持不变',
-      tokenHint: '保存后存入 DSH Credentials（不写入 cordis.patch.yml）。',
+      tokenHint: 'Tunnel → Overview → Tunnel token → 复制。保存后存入 DSH Credentials。',
       tokenSourceStored: '当前来源：DSH Credentials 已保存。',
-      tokenSourceEnv: '当前来源：环境变量或 .env 提供（这里不能清除）。',
-      tokenSourceFile: '当前来源：旧 tunnelTokenFile 文件（这里不能清除）。',
+      tokenSourceEnv: '当前来源：环境变量或 .env。',
+      tokenSourceFile: '当前来源：tunnelTokenFile 文件。',
       tokenSourceEmpty: '尚未配置。',
       clearToken: '清除已保存的 Token',
       clearTokenConfirm: '只清除保存在 DSH Credentials 中的 Tunnel Token？其它配置不会改变。',
       clearTokenDirty: '先保存或放弃表单修改，才能清除已保存的 Token。',
       tunnelId: 'Tunnel ID 或名称',
-      tunnelIdHint: 'local 模式：cloudflared tunnel create 输出的 UUID，或 Tunnel 名称。用名称时必须填写 credentials 文件路径。',
+      tunnelIdHint: 'Local：Tunnel 的 UUID 或名称（cloudflared tunnel create 输出）。',
       credentialsFile: 'Credentials 文件',
-      credentialsFileHint: 'local 模式：cloudflared credentials JSON 的绝对路径。tunnelId 为 UUID 时可留空（默认 ~/.cloudflared/<UUID>.json）。',
+      credentialsFileHint: 'Local：credentials JSON 的绝对路径。Tunnel ID 是 UUID 时可留空（默认 ~/.cloudflared/<UUID>.json）。',
       cloudflaredPath: 'cloudflared 路径',
-      cloudflaredPathHint: '留空则从 PATH 查找；macOS 桌面启动建议填绝对路径，例如 /opt/homebrew/bin/cloudflared。',
+      cloudflaredPathHint: '留空则从 PATH 查找。macOS 桌面启动可填 /opt/homebrew/bin/cloudflared。',
       clockSkewSeconds: '时钟偏差（秒）',
-      clockSkewSecondsHint: 'JWT 的 exp / nbf / iat 允许的偏差，默认 30。',
+      clockSkewSecondsHint: '默认 30 秒；一般保持默认。',
       hostTrusted: 'DSH 已信任这个主机名。',
       hostAutoTrust: '保存启用时会自动把该主机名加入 DSH 的 connection.trustedHosts。',
-      readOnlyRemote: '你正在通过 Cloudflare 公网域名访问：保存会重启隧道并切断当前连接，因此此页只读。请在本机的 DSH 页面修改并保存：',
-      tokenSourceInvalid: '当前 token 来源状态未知。',
+      readOnlyRemote: '当前页面经 Cloudflare 公网域名访问，配置为只读。请在本机 DSH 页面修改并保存：',
     }
 
     const en = {
-      summary: 'Reach the DSH Web UI through Cloudflare Tunnel + Access (Access JWT verification and managed cloudflared).',
+      summary: 'Reach the DSH Web UI through Cloudflare Tunnel + Access.',
       loading: 'Loading configuration…',
       loadFailed: 'Could not load the configuration',
       retry: 'Retry',
@@ -70,46 +99,72 @@ window.__ModuleLoader__.load({
       saving: 'Saving…',
       saved: 'Saved. The plugin has reloaded.',
       tokenCleared: 'Cleared the Tunnel token stored in DSH Credentials.',
+      apiTokenCleared: 'Cleared the Cloudflare API Token stored in DSH Credentials.',
+      clearApiToken: 'Clear saved API token',
+      clearApiTokenConfirm: 'Clear only the Cloudflare API Token stored in DSH Credentials? Other settings will not change.',
+      resetForm: 'Discard changes',
+      clockSkewInvalid: 'Clock skew must be a number between 0 and 120.',
       saveFailed: 'Save failed',
-      sectionAccess: 'Access',
-      sectionTunnel: 'Tunnel and cloudflared',
+      sectionGuide: 'Quick start',
+      guideIntro: 'Prepare a domain and an API token in Cloudflare (permissions in the preparation guide), then:',
+      guideStep1: 'Use dsh.your-domain as the Public hostname, for example dsh.example.com. Or leave it empty: when the token can access one zone, setup uses dsh.<that zone>.',
+      guideStep2: 'Paste your Cloudflare API Token under One-click setup and press “Configure and enable”. The plugin creates the Access application and Allow policy, the Tunnel, its route and the DNS record, and fills in the team domain, AUD and Tunnel Token.',
+      guideStep3: 'Open the public hostname, sign in through Cloudflare Access, and you are in DSH.',
+      guideLink: 'Open the preparation guide',
+      manualGuideLink: 'Manual steps (with screenshots)',
+      sectionAuto: 'One-click setup',
+      autoIntro: 'Only a public hostname and a Cloudflare API Token are needed. One click finds or creates the Access application, Tunnel and DNS record in Cloudflare, then saves and enables the plugin.',
+      apiToken: 'Cloudflare API Token',
+      apiTokenHint: 'Create it in the Cloudflare dashboard; required permissions are in the preparation guide. It is stored in DSH Credentials when you save or press “Configure and enable”.',
+      apiTokenPlaceholderEmpty: 'Paste your Cloudflare API Token',
+      apiTokenPlaceholderKeep: 'Saved; leave blank to keep using it',
+      provision: 'Configure and enable',
+      provisioning: 'Configuring Cloudflare…',
+      provisioned: 'Cloudflare is configured; remote access is saved and enabled.',
+      provisionedReused: 'Cloudflare is configured and remote access is saved and enabled. An existing Access application keeps its current policies; if sign-in is refused, check its Access policy in Cloudflare.',
+      provisionedReusedPolicies: 'Cloudflare is configured and remote access is saved and enabled. An existing Access application keeps its current policies, so the Allowed identities you entered were not synced to Cloudflare; check that application’s Access policy in Cloudflare.',
+      provisionedOwnerEmail: 'The Allow policy grants the Cloudflare account email:',
+      provisionTokenFailed: 'Cloudflare is configured and enabled, but the API Token could not be saved to DSH Credentials. The token is still in the input; press “Save” to try storing it again.',
+      provisionFailed: 'Automatic setup failed',
+      sectionAccess: 'Access application',
+      sectionTunnel: 'Tunnel',
+      advancedSummary: 'Advanced options',
       enabled: 'Enable remote access',
-      enabledHint: 'When off, the settings stay but no provider is registered and no tunnel is started.',
+      enabledHint: 'Save with this checked to enable; clear it and save to pause remote access.',
       publicHostname: 'Public hostname',
-      publicHostnameHint: 'For example dsh.example.com. Must match the Cloudflare Access application and tunnel route; no https://, port, or path.',
+      publicHostnameHint: 'We recommend dsh.your-domain, for example dsh.example.com. Leave it empty and, when the token can access exactly one zone, setup uses dsh.<that zone>. It matches the Access Public hostname; a full URL also works.',
       teamDomain: 'Team domain',
-      teamDomainHint: 'Zero Trust team domain, for example https://your-team.cloudflareaccess.com.',
+      teamDomainHint: 'Zero Trust → Settings → Team domain → Full domain. A bare team name such as your-team also works.',
       audience: 'Application Audience (AUD)',
-      audienceHint: 'The AUD tag of the Access application, copied from its Additional settings.',
-      allowedIdentities: 'Allowed identities',
-      allowedIdentitiesHint: 'One per line: a full email, @domain, or sub:<subject> (user tokens). At least one. Access service tokens are not supported.',
+      audienceHint: 'Access application → Additional settings → AUD tag → Token → Copy.',
+      allowedIdentities: 'Allowed identities (optional)',
+      allowedIdentitiesHint: 'One per line: full email, @domain or sub:<subject>. Leave empty to accept every user the Access application admits; when one-click setup creates a new Access application it creates its Allow policy with the Cloudflare account email. The generated Access policy supports emails and @domain entries; configure sub: entries manually.',
       tunnelMode: 'Tunnel mode',
-      tunnelModeHint: 'token: a tunnel created in the Cloudflare dashboard and its tunnel token; local: a tunnel created with the cloudflared CLI and its credentials file.',
+      tunnelModeHint: 'Keep Token for a tunnel created in the dashboard. Use Local for a tunnel created with the cloudflared CLI.',
       modeToken: 'Token (dashboard tunnel)',
       modeLocal: 'Local (cloudflared CLI)',
       tunnelToken: 'Tunnel token',
       tokenPlaceholderEmpty: 'Paste the Cloudflare tunnel token',
       tokenPlaceholderKeep: 'Configured; leave blank to keep it',
-      tokenHint: 'Stored in DSH Credentials (never written to cordis.patch.yml).',
+      tokenHint: 'Tunnel → Overview → Tunnel token → Copy. Stored in DSH Credentials after saving.',
       tokenSourceStored: 'Source: saved in DSH Credentials.',
-      tokenSourceEnv: 'Source: environment variable or .env (cannot be cleared here).',
-      tokenSourceFile: 'Source: the legacy tunnelTokenFile file (cannot be cleared here).',
+      tokenSourceEnv: 'Source: environment variable or .env.',
+      tokenSourceFile: 'Source: the tunnelTokenFile file.',
       tokenSourceEmpty: 'Not configured yet.',
       clearToken: 'Clear saved token',
       clearTokenConfirm: 'Clear only the Tunnel token stored in DSH Credentials? Other settings will not change.',
       clearTokenDirty: 'Save or discard your edits before clearing the saved token.',
       tunnelId: 'Tunnel ID or name',
-      tunnelIdHint: 'local mode: the UUID printed by cloudflared tunnel create, or a tunnel name. A name requires an explicit credentials file.',
+      tunnelIdHint: 'Local: the UUID printed by cloudflared tunnel create, or a tunnel name.',
       credentialsFile: 'Credentials file',
-      credentialsFileHint: 'local mode: absolute path of the cloudflared credentials JSON. With a UUID tunnelId it may stay empty (defaults to ~/.cloudflared/<UUID>.json).',
+      credentialsFileHint: 'Local: absolute path of the credentials JSON. With a UUID tunnel ID it may stay empty (defaults to ~/.cloudflared/<UUID>.json).',
       cloudflaredPath: 'cloudflared path',
-      cloudflaredPathHint: 'Leave blank to look it up on PATH; on macOS launched from the desktop use an absolute path such as /opt/homebrew/bin/cloudflared.',
+      cloudflaredPathHint: 'Leave blank to look it up on PATH. On macOS launched from the desktop, use /opt/homebrew/bin/cloudflared.',
       clockSkewSeconds: 'Clock skew (seconds)',
-      clockSkewSecondsHint: 'Allowed skew for the JWT exp / nbf / iat claims; default 30.',
+      clockSkewSecondsHint: 'Default 30 seconds; usually leave as is.',
       hostTrusted: 'DSH already trusts this hostname.',
       hostAutoTrust: 'Saving with remote access enabled adds this hostname to DSH connection.trustedHosts.',
-      readOnlyRemote: 'You are visiting through the public Cloudflare hostname. Saving would restart the tunnel and cut this connection, so this page is read-only. Change it from a local DSH page:',
-      tokenSourceInvalid: 'The tunnel token source is unknown.',
+      readOnlyRemote: 'This page is read-only because it is served through the public Cloudflare hostname. Edit and save from a local DSH page:',
     }
 
     const STYLE = String.raw`
@@ -137,9 +192,20 @@ window.__ModuleLoader__.load({
 .cfr-notice { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .cfr-notice-error { color: var(--dsw-alias-state-error-primary); }
 .cfr-notice-ok { color: var(--dsw-alias-state-success-primary); }
-.cfr-notice-info { color: var(--dsw-alias-label-secondary); }
 .cfr-readonly { margin: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .cfr-loading { margin: 0; color: var(--dsw-alias-label-secondary); }
+.cfr-guide { padding: 12px 16px; gap: 8px; }
+.cfr-guide-intro { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.cfr-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.5; }
+.cfr-steps li { margin: 0; }
+.cfr-links { display: flex; flex-wrap: wrap; gap: 12px; }
+.cfr-link { align-self: flex-start; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-brand-primary); text-decoration: none; }
+.cfr-link:hover { text-decoration: underline; }
+.cfr-advanced { display: flex; flex-direction: column; }
+.cfr-advanced > summary { cursor: pointer; padding: 4px 0; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.cfr-advanced[open] > summary { color: var(--dsw-alias-label-primary); }
+.cfr-advanced-body { display: flex; flex-direction: column; margin-top: 8px; padding: 0 16px; border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
+.cfr-advanced-body > .cfr-field + .cfr-field { border-top: 0.5px solid var(--dsw-alias-border-l1); }
 @media (max-width: 520px) { .cfr-panel { padding: 0 12px; } .cfr-actions { flex-direction: column; align-items: stretch; } .cfr-button { width: 100%; } }
 `
 
@@ -180,12 +246,35 @@ window.__ModuleLoader__.load({
       return String(error)
     }
 
+    function clockSkewValid(text) {
+      const trimmed = trimOrEmpty(text)
+      if (trimmed === '') return true
+      const value = Number(trimmed)
+      return Number.isFinite(value) && value >= 0 && value <= 120
+    }
+
     function tokenSourceText(t, source) {
       if (source === 'stored') return t('tokenSourceStored')
       if (source === 'token-file') return t('tokenSourceFile')
       if (source === 'env' || source === 'project-env' || source === 'user-env') return t('tokenSourceEnv')
       if (source === null || source === undefined) return t('tokenSourceEmpty')
       return `${t('tokenSourceEnv')} (${source})`
+    }
+
+    async function fetchConfig() {
+      const res = await fetch(API, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      })
+      let data = null
+      try {
+        data = await res.json()
+      } catch {
+        data = null
+      }
+      return { data, status: res.status }
     }
 
     function Field(props) {
@@ -200,6 +289,23 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function TextField({ label, id, hint, hintId, value, disabled, type = 'text', onChange, ...inputProps }) {
+      return h(Field, { label, htmlFor: id, hint, hintId },
+        h('input', {
+          className: 'cfr-input',
+          id,
+          type,
+          value,
+          disabled,
+          autoComplete: 'off',
+          spellCheck: false,
+          'aria-describedby': hintId,
+          onChange: (event) => { onChange(event.target.value) },
+          ...inputProps,
+        }),
+      )
+    }
+
     function CloudflareRemoteSettings(props) {
       const t = props.t
       const view = props.view
@@ -209,10 +315,15 @@ window.__ModuleLoader__.load({
       const [identitiesText, setIdentitiesText] = useState('')
       const [clockSkewText, setClockSkewText] = useState('30')
       const [tokenInput, setTokenInput] = useState('')
+      const [apiTokenInput, setApiTokenInput] = useState('')
       const [loadError, setLoadError] = useState('')
       const [saving, setSaving] = useState(false)
+      const [provisioning, setProvisioning] = useState(false)
       const [clearing, setClearing] = useState(false)
       const [notice, setNotice] = useState(null)
+      const tRef = useRef(t)
+      tRef.current = t
+      const actionLock = useRef(false)
 
       const applyServer = useCallback((data) => {
         setServer(data)
@@ -227,29 +338,19 @@ window.__ModuleLoader__.load({
         setLoadError('')
         setNotice(null)
         try {
-          const res = await fetch(API, {
-            method: 'GET',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { accept: 'application/json' },
-          })
-          let data = null
-          try {
-            data = await res.json()
-          } catch {
-            data = null
-          }
+          const { data, status } = await fetchConfig()
           if (data === null || data.ok !== true) {
-            const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${t('loadFailed')} (HTTP ${res.status})`
+            const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${tRef.current('loadFailed')} (HTTP ${status})`
             throw new Error(message)
           }
           setTokenInput('')
+          setApiTokenInput('')
           applyServer(data)
         } catch (error) {
           setLoadError(errorText(error))
           setPhase('error')
         }
-      }, [applyServer, t])
+      }, [applyServer])
 
       useEffect(() => {
         if (view === 'page') void load()
@@ -257,20 +358,9 @@ window.__ModuleLoader__.load({
 
       const refreshAfterPartial = useCallback(async () => {
         try {
-          const res = await fetch(API, {
-            method: 'GET',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { accept: 'application/json' },
-          })
-          let data = null
-          try {
-            data = await res.json()
-          } catch {
-            data = null
-          }
+          const { data } = await fetchConfig()
           if (data !== null && data.ok === true) {
-            setTokenInput('')
+            // Keep typed token inputs: a partial save may have rolled them back.
             applyServer(data)
           }
         } catch {
@@ -295,8 +385,9 @@ window.__ModuleLoader__.load({
 
       const readOnly = server.canSave === false
       const dirty = JSON.stringify(configFromForm(form, identitiesText, clockSkewText)) !== JSON.stringify(snapshotFromServer(server.config))
-        || tokenInput !== ''
-      const disabled = readOnly || saving
+        || tokenInput.trim() !== ''
+        || apiTokenInput.trim() !== ''
+      const disabled = readOnly || saving || provisioning || clearing
       const patchForm = (field, value) => { setForm((prev) => ({ ...prev, [field]: value })) }
       const noticeNode = notice === null
         ? null
@@ -306,8 +397,10 @@ window.__ModuleLoader__.load({
           'aria-live': notice.kind === 'error' ? 'assertive' : 'polite',
         }, notice.text)
 
-      const submit = async (body) => {
-        setSaving(true)
+      const submit = async (body, { quietSaving = false } = {}) => {
+        if (actionLock.current) return
+        actionLock.current = true
+        if (!quietSaving) setSaving(true)
         setNotice(null)
         try {
           const res = await fetch(API, {
@@ -325,40 +418,123 @@ window.__ModuleLoader__.load({
           if (data === null || data.ok !== true) {
             const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${t('saveFailed')} (HTTP ${res.status})`
             const isPartial = data !== null && data !== undefined && data.partial === true
-            const partial = isPartial ? ` ${JSON.stringify(data.partialDetails ?? [])}` : ''
+            const partialList = isPartial && Array.isArray(data.partialDetails) ? data.partialDetails : []
+            const partial = isPartial ? ` ${partialList.join('; ')}` : ''
             if (isPartial) await refreshAfterPartial()
             setNotice({ kind: 'error', text: `${message}${partial}` })
             return
           }
           setTokenInput('')
+          setApiTokenInput('')
           applyServer(data)
-          setNotice({ kind: 'ok', text: body.clearTunnelToken === true ? t('tokenCleared') : t('saved') })
+          const okText = body.clearTunnelToken === true
+            ? t('tokenCleared')
+            : body.clearApiToken === true ? t('apiTokenCleared') : t('saved')
+          setNotice({ kind: 'ok', text: okText })
         } catch (error) {
           setNotice({ kind: 'error', text: `${t('saveFailed')}: ${errorText(error)}` })
         } finally {
-          setSaving(false)
+          actionLock.current = false
+          if (!quietSaving) setSaving(false)
         }
       }
 
       const save = () => {
-        if (disabled || saving) return
+        if (disabled || saving || actionLock.current) return
+        if (!clockSkewValid(clockSkewText)) {
+          setNotice({ kind: 'error', text: t('clockSkewInvalid') })
+          return
+        }
         const body = { config: configFromForm(form, identitiesText, clockSkewText) }
         if (tokenInput.trim() !== '') body.tunnelToken = tokenInput.trim()
+        if (apiTokenInput.trim() !== '') body.apiToken = apiTokenInput.trim()
         void submit(body)
       }
 
-      const clearSavedToken = () => {
-        if (disabled || clearing || dirty) return
-        if (typeof window.confirm === 'function' && !window.confirm(t('clearTokenConfirm'))) return
-        setClearing(true)
-        void submit({ config: snapshotFromServer(server.config), clearTunnelToken: true }).finally(() => { setClearing(false) })
+      const autoProvision = async () => {
+        if (disabled || actionLock.current) return
+        if (!clockSkewValid(clockSkewText)) {
+          setNotice({ kind: 'error', text: t('clockSkewInvalid') })
+          return
+        }
+        actionLock.current = true
+        setProvisioning(true)
+        setNotice(null)
+        try {
+          const res = await fetch(PROVISION_API, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+              config: configFromForm(form, identitiesText, clockSkewText),
+              apiToken: apiTokenInput.trim(),
+            }),
+          })
+          let data = null
+          try {
+            data = await res.json()
+          } catch {
+            data = null
+          }
+          if (data === null || data.ok !== true) {
+            const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${t('provisionFailed')} (HTTP ${res.status})`
+            setNotice({ kind: 'error', text: `${t('provisionFailed')}: ${message}` })
+            return
+          }
+          setTokenInput('')
+          applyServer(data)
+          const provision = data.provision ?? {}
+          let detailText = provision.accessPoliciesUnchanged === true
+            ? t('provisionedReusedPolicies')
+            : provision.accessAppReused === true ? t('provisionedReused') : t('provisioned')
+          if (typeof provision.ownerEmail === 'string' && provision.ownerEmail !== '') {
+            detailText = `${detailText} ${t('provisionedOwnerEmail')} ${provision.ownerEmail}`
+          }
+          if (provision.apiTokenSaved === false) {
+            setNotice({ kind: 'error', text: `${t('provisionTokenFailed')} ${detailText}` })
+          } else {
+            setApiTokenInput('')
+            setNotice({ kind: 'ok', text: detailText })
+          }
+        } catch (error) {
+          setNotice({ kind: 'error', text: `${t('provisionFailed')}: ${errorText(error)}` })
+        } finally {
+          actionLock.current = false
+          setProvisioning(false)
+        }
       }
 
-      const hostHint = form.publicHostname.trim() === ''
+      const clearSavedToken = () => {
+        if (disabled || clearing || dirty || actionLock.current) return
+        if (typeof window.confirm === 'function' && !window.confirm(t('clearTokenConfirm'))) return
+        setClearing(true)
+        void submit({ config: snapshotFromServer(server.config), clearTunnelToken: true }, { quietSaving: true }).finally(() => { setClearing(false) })
+      }
+
+      const clearSavedApiToken = () => {
+        if (disabled || clearing || dirty || actionLock.current) return
+        if (typeof window.confirm === 'function' && !window.confirm(t('clearApiTokenConfirm'))) return
+        setClearing(true)
+        void submit({ config: snapshotFromServer(server.config), clearApiToken: true }, { quietSaving: true }).finally(() => { setClearing(false) })
+      }
+
+      const resetForm = () => {
+        if (actionLock.current) return
+        applyServer(server)
+        setTokenInput('')
+        setApiTokenInput('')
+        setNotice(null)
+      }
+
+      const currentHostname = form.publicHostname.trim().toLowerCase()
+      const savedHostname = typeof server.config.publicHostname === 'string' ? server.config.publicHostname.trim().toLowerCase() : ''
+      const hostHint = currentHostname === ''
         ? t('publicHostnameHint')
-        : `${t('publicHostnameHint')} ${server.hostTrusted ? t('hostTrusted') : t('hostAutoTrust')}`
+        : `${t('publicHostnameHint')} ${server.hostTrusted === true && currentHostname === savedHostname ? t('hostTrusted') : t('hostAutoTrust')}`
       const tokenSource = server.tokenSource
       const tokenConfigured = server.tokenConfigured === true
+      const apiTokenConfigured = server.apiTokenConfigured === true
+      const apiTokenStored = server.apiTokenSource === 'stored'
       const tokenHint = `${t('tokenHint')} ${tokenSourceText(t, tokenSource)}`
 
       return h('div', { className: 'cfr-root' },
@@ -369,6 +545,59 @@ window.__ModuleLoader__.load({
             server.localOrigin ? ` ${server.localOrigin}` : '',
           )
           : null,
+        h('section', { className: 'cfr-section', 'aria-labelledby': 'cfr-guide-heading' },
+          h('h4', { className: 'cfr-section-title', id: 'cfr-guide-heading' }, t('sectionGuide')),
+          h('div', { className: 'cfr-panel cfr-guide' },
+            h('p', { className: 'cfr-guide-intro' }, t('guideIntro')),
+            h('ol', { className: 'cfr-steps' },
+              h('li', null, t('guideStep1')),
+              h('li', null, t('guideStep2')),
+              h('li', null, t('guideStep3')),
+            ),
+            h('div', { className: 'cfr-links' },
+              h('a', { className: 'cfr-link', href: PREP_URL, target: '_blank', rel: 'noreferrer' }, t('guideLink')),
+              h('a', { className: 'cfr-link', href: GUIDE_URL, target: '_blank', rel: 'noreferrer' }, t('manualGuideLink')),
+            ),
+          ),
+        ),
+        h('section', { className: 'cfr-section', 'aria-labelledby': 'cfr-auto-heading' },
+          h('h4', { className: 'cfr-section-title', id: 'cfr-auto-heading' }, t('sectionAuto')),
+          h('div', { className: 'cfr-panel' },
+            h('p', { className: 'cfr-hint', style: { paddingTop: '12px' } }, t('autoIntro')),
+            h(TextField, {
+              label: t('publicHostname'),
+              id: 'cfr-public-hostname',
+              hint: hostHint,
+              hintId: 'cfr-hostname-hint',
+              value: form.publicHostname,
+              disabled,
+              placeholder: 'dsh.example.com',
+              onChange: (value) => { patchForm('publicHostname', value) },
+            }),
+            h(Field, { label: t('apiToken'), htmlFor: 'cfr-api-token', hint: t('apiTokenHint'), hintId: 'cfr-api-token-hint' },
+              h('input', {
+                className: 'cfr-input',
+                id: 'cfr-api-token',
+                type: 'password',
+                value: apiTokenInput,
+                disabled,
+                autoComplete: 'new-password',
+                spellCheck: false,
+                placeholder: apiTokenConfigured ? t('apiTokenPlaceholderKeep') : t('apiTokenPlaceholderEmpty'),
+                'aria-describedby': 'cfr-api-token-hint',
+                onChange: (event) => { setApiTokenInput(event.target.value) },
+              }),
+            ),
+            h('div', { className: 'cfr-actions' },
+              h('button', {
+                type: 'button',
+                className: 'cfr-button',
+                disabled: disabled || saving,
+                onClick: () => { void autoProvision() },
+              }, provisioning ? t('provisioning') : t('provision')),
+            ),
+          ),
+        ),
         h('section', { className: 'cfr-section', 'aria-labelledby': 'cfr-access-heading' },
           h('h4', { className: 'cfr-section-title', id: 'cfr-access-heading' }, t('sectionAccess')),
           h('div', { className: 'cfr-panel' },
@@ -385,45 +614,67 @@ window.__ModuleLoader__.load({
                 h('span', null, t('enabled')),
               ),
             ),
-            h(Field, { label: t('publicHostname'), htmlFor: 'cfr-public-hostname', hint: hostHint, hintId: 'cfr-hostname-hint' },
-              h('input', {
-                className: 'cfr-input',
-                id: 'cfr-public-hostname',
-                type: 'text',
-                value: form.publicHostname,
+            h(TextField, {
+              label: t('teamDomain'),
+              id: 'cfr-team-domain',
+              hint: t('teamDomainHint'),
+              hintId: 'cfr-team-domain-hint',
+              value: form.teamDomain,
+              disabled,
+              onChange: (value) => { patchForm('teamDomain', value) },
+            }),
+            h(TextField, {
+              label: t('audience'),
+              id: 'cfr-audience',
+              hint: t('audienceHint'),
+              hintId: 'cfr-audience-hint',
+              value: form.audience,
+              disabled,
+              onChange: (value) => { patchForm('audience', value) },
+            }),
+          ),
+        ),
+        h('section', { className: 'cfr-section', 'aria-labelledby': 'cfr-tunnel-heading' },
+          h('h4', { className: 'cfr-section-title', id: 'cfr-tunnel-heading' }, t('sectionTunnel')),
+          h('div', { className: 'cfr-panel' },
+            form.tunnelMode === 'local'
+              ? h(TextField, {
+                label: t('tunnelId'),
+                id: 'cfr-tunnel-id',
+                hint: t('tunnelIdHint'),
+                hintId: 'cfr-tunnel-id-hint',
+                value: form.tunnelId,
                 disabled,
-                autoComplete: 'off',
-                spellCheck: false,
-                'aria-describedby': 'cfr-hostname-hint',
-                onChange: (event) => { patchForm('publicHostname', event.target.value) },
-              }),
-            ),
-            h(Field, { label: t('teamDomain'), htmlFor: 'cfr-team-domain', hint: t('teamDomainHint'), hintId: 'cfr-team-domain-hint' },
-              h('input', {
-                className: 'cfr-input',
-                id: 'cfr-team-domain',
-                type: 'text',
-                value: form.teamDomain,
+                onChange: (value) => { patchForm('tunnelId', value) },
+              })
+              : h(TextField, {
+                label: t('tunnelToken'),
+                id: 'cfr-tunnel-token',
+                hint: tokenHint,
+                hintId: 'cfr-tunnel-token-hint',
+                type: 'password',
+                value: tokenInput,
                 disabled,
-                autoComplete: 'off',
-                spellCheck: false,
-                'aria-describedby': 'cfr-team-domain-hint',
-                onChange: (event) => { patchForm('teamDomain', event.target.value) },
+                placeholder: tokenConfigured ? t('tokenPlaceholderKeep') : t('tokenPlaceholderEmpty'),
+                autoComplete: 'new-password',
+                onChange: setTokenInput,
               }),
-            ),
-            h(Field, { label: t('audience'), htmlFor: 'cfr-audience', hint: t('audienceHint'), hintId: 'cfr-audience-hint' },
-              h('input', {
-                className: 'cfr-input',
-                id: 'cfr-audience',
-                type: 'text',
-                value: form.audience,
+            form.tunnelMode === 'local'
+              ? h(TextField, {
+                label: t('credentialsFile'),
+                id: 'cfr-credentials-file',
+                hint: t('credentialsFileHint'),
+                hintId: 'cfr-credentials-file-hint',
+                value: form.credentialsFile,
                 disabled,
-                autoComplete: 'off',
-                spellCheck: false,
-                'aria-describedby': 'cfr-audience-hint',
-                onChange: (event) => { patchForm('audience', event.target.value) },
-              }),
-            ),
+                onChange: (value) => { patchForm('credentialsFile', value) },
+              })
+              : null,
+          ),
+        ),
+        h('details', { className: 'cfr-advanced' },
+          h('summary', null, t('advancedSummary')),
+          h('div', { className: 'cfr-advanced-body' },
             h(Field, { label: t('allowedIdentities'), htmlFor: 'cfr-identities', hint: t('allowedIdentitiesHint'), hintId: 'cfr-identities-hint' },
               h('textarea', {
                 className: 'cfr-input cfr-textarea',
@@ -436,11 +687,6 @@ window.__ModuleLoader__.load({
                 onChange: (event) => { setIdentitiesText(event.target.value) },
               }),
             ),
-          ),
-        ),
-        h('section', { className: 'cfr-section', 'aria-labelledby': 'cfr-tunnel-heading' },
-          h('h4', { className: 'cfr-section-title', id: 'cfr-tunnel-heading' }, t('sectionTunnel')),
-          h('div', { className: 'cfr-panel' },
             h(Field, { label: t('tunnelMode'), htmlFor: 'cfr-tunnel-mode', hint: t('tunnelModeHint'), hintId: 'cfr-tunnel-mode-hint' },
               h('select', {
                 className: 'cfr-input',
@@ -454,76 +700,28 @@ window.__ModuleLoader__.load({
                 h('option', { value: 'local' }, t('modeLocal')),
               ),
             ),
-            form.tunnelMode === 'local'
-              ? h(Field, { label: t('tunnelId'), htmlFor: 'cfr-tunnel-id', hint: t('tunnelIdHint'), hintId: 'cfr-tunnel-id-hint' },
-                h('input', {
-                  className: 'cfr-input',
-                  id: 'cfr-tunnel-id',
-                  type: 'text',
-                  value: form.tunnelId,
-                  disabled,
-                  autoComplete: 'off',
-                  spellCheck: false,
-                  'aria-describedby': 'cfr-tunnel-id-hint',
-                  onChange: (event) => { patchForm('tunnelId', event.target.value) },
-                }),
-              )
-              : h(Field, { label: t('tunnelToken'), htmlFor: 'cfr-tunnel-token', hint: tokenHint, hintId: 'cfr-tunnel-token-hint' },
-                h('input', {
-                  className: 'cfr-input',
-                  id: 'cfr-tunnel-token',
-                  type: 'password',
-                  value: tokenInput,
-                  disabled,
-                  autoComplete: 'off',
-                  spellCheck: false,
-                  placeholder: tokenConfigured ? t('tokenPlaceholderKeep') : t('tokenPlaceholderEmpty'),
-                  'aria-describedby': 'cfr-tunnel-token-hint',
-                  onChange: (event) => { setTokenInput(event.target.value) },
-                }),
-              ),
-            form.tunnelMode === 'local'
-              ? h(Field, { label: t('credentialsFile'), htmlFor: 'cfr-credentials-file', hint: t('credentialsFileHint'), hintId: 'cfr-credentials-file-hint' },
-                h('input', {
-                  className: 'cfr-input',
-                  id: 'cfr-credentials-file',
-                  type: 'text',
-                  value: form.credentialsFile,
-                  disabled,
-                  autoComplete: 'off',
-                  spellCheck: false,
-                  'aria-describedby': 'cfr-credentials-file-hint',
-                  onChange: (event) => { patchForm('credentialsFile', event.target.value) },
-                }),
-              )
-              : null,
-            h(Field, { label: t('cloudflaredPath'), htmlFor: 'cfr-cloudflared-path', hint: t('cloudflaredPathHint'), hintId: 'cfr-cloudflared-path-hint' },
-              h('input', {
-                className: 'cfr-input',
-                id: 'cfr-cloudflared-path',
-                type: 'text',
-                value: form.cloudflaredPath,
-                disabled,
-                autoComplete: 'off',
-                spellCheck: false,
-                'aria-describedby': 'cfr-cloudflared-path-hint',
-                onChange: (event) => { patchForm('cloudflaredPath', event.target.value) },
-              }),
-            ),
-            h(Field, { label: t('clockSkewSeconds'), htmlFor: 'cfr-clock-skew', hint: t('clockSkewSecondsHint'), hintId: 'cfr-clock-skew-hint' },
-              h('input', {
-                className: 'cfr-input',
-                id: 'cfr-clock-skew',
-                type: 'number',
-                min: 0,
-                max: 120,
-                step: 1,
-                value: clockSkewText,
-                disabled,
-                'aria-describedby': 'cfr-clock-skew-hint',
-                onChange: (event) => { setClockSkewText(event.target.value) },
-              }),
-            ),
+            h(TextField, {
+              label: t('cloudflaredPath'),
+              id: 'cfr-cloudflared-path',
+              hint: t('cloudflaredPathHint'),
+              hintId: 'cfr-cloudflared-path-hint',
+              value: form.cloudflaredPath,
+              disabled,
+              onChange: (value) => { patchForm('cloudflaredPath', value) },
+            }),
+            h(TextField, {
+              label: t('clockSkewSeconds'),
+              id: 'cfr-clock-skew',
+              hint: t('clockSkewSecondsHint'),
+              hintId: 'cfr-clock-skew-hint',
+              type: 'number',
+              min: 0,
+              max: 120,
+              step: 1,
+              value: clockSkewText,
+              disabled,
+              onChange: setClockSkewText,
+            }),
           ),
         ),
         tokenSource === 'stored'
@@ -538,7 +736,27 @@ window.__ModuleLoader__.load({
             dirty ? h('p', { className: 'cfr-hint' }, t('clearTokenDirty')) : null,
           )
           : null,
+        apiTokenStored
+          ? h('div', { className: 'cfr-actions' },
+            h('button', {
+              type: 'button',
+              className: 'cfr-button cfr-button-secondary',
+              disabled: disabled || clearing || dirty,
+              title: dirty ? t('clearTokenDirty') : undefined,
+              onClick: clearSavedApiToken,
+            }, t('clearApiToken')),
+            dirty ? h('p', { className: 'cfr-hint' }, t('clearTokenDirty')) : null,
+          )
+          : null,
         h('div', { className: 'cfr-actions' },
+          dirty && !readOnly
+            ? h('button', {
+              type: 'button',
+              className: 'cfr-button cfr-button-secondary',
+              disabled: disabled || saving,
+              onClick: resetForm,
+            }, t('resetForm'))
+            : null,
           h('button', {
             type: 'button',
             className: 'cfr-button',

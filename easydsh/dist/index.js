@@ -1,493 +1,9 @@
-/* dsh-cloudflare-remote 0.2.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-cloudflare-remote 0.3.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
-import { constants as fsConstants, promises as fs2 } from "node:fs";
+import { promises as fs3 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
-
-// src/access-jwt.js
-import { createPublicKey, verify as verifySignature } from "node:crypto";
-var BASE64URL = /^[A-Za-z0-9_-]+$/;
-var MAX_JWKS_BYTES = 64 * 1024;
-var MAX_JWKS_KEYS = 16;
-var EMAIL_ENTRY = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-var DOMAIN_ENTRY = /^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
-var SUB_ENTRY = /^sub:\S+$/;
-function normalizeIssuer(raw) {
-  let value = String(raw ?? "").trim();
-  if (value === "") throw new Error("teamDomain \u5FC5\u586B\uFF0C\u4F8B\u5982 https://your-team.cloudflareaccess.com");
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = `https://${value}`;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("teamDomain \u5FC5\u987B\u662F\u6709\u6548\u7684 https \u5730\u5740");
-  }
-  if (url.protocol !== "https:") throw new Error("teamDomain \u5FC5\u987B\u4F7F\u7528 https");
-  if (url.username !== "" || url.password !== "") throw new Error("teamDomain \u4E0D\u80FD\u5305\u542B\u7528\u6237\u540D\u6216\u5BC6\u7801");
-  if (!url.hostname.includes(".")) throw new Error("teamDomain \u5FC5\u987B\u662F\u5B8C\u6574\u57DF\u540D\uFF08\u4F8B\u5982 your-team.cloudflareaccess.com\uFF09");
-  return url.origin;
-}
-function decodeJsonSegment(segment) {
-  if (typeof segment !== "string" || !BASE64URL.test(segment)) return void 0;
-  try {
-    const value = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function decodeJwt(token) {
-  if (typeof token !== "string") return void 0;
-  const parts = token.trim().split(".");
-  if (parts.length !== 3 || !BASE64URL.test(parts[2])) return void 0;
-  const header = decodeJsonSegment(parts[0]);
-  const payload = decodeJsonSegment(parts[1]);
-  if (header === void 0 || payload === void 0) return void 0;
-  return {
-    header,
-    payload,
-    signingInput: `${parts[0]}.${parts[1]}`,
-    signature: Buffer.from(parts[2], "base64url")
-  };
-}
-function verifyAccessJwt(token, { issuer, audience, clockSkewSeconds = 30, keys, now = Date.now() }) {
-  const decoded = decodeJwt(token);
-  if (decoded === void 0) return { ok: false, reason: "malformed" };
-  const { header, payload } = decoded;
-  if (header.alg !== "RS256") return { ok: false, reason: "algorithm" };
-  if (typeof header.kid !== "string" || header.kid === "") return { ok: false, reason: "key-id" };
-  const key = keys.get(header.kid);
-  if (key === void 0) return { ok: false, reason: "unknown-key", unknownKid: true };
-  let signatureValid = false;
-  try {
-    signatureValid = verifySignature("RSA-SHA256", Buffer.from(decoded.signingInput), key, decoded.signature);
-  } catch {
-    signatureValid = false;
-  }
-  if (!signatureValid) return { ok: false, reason: "signature" };
-  const expectedIssuer = normalizeIssuer(issuer);
-  const claimIssuer = typeof payload.iss === "string" ? payload.iss.replace(/\/+$/, "") : "";
-  if (claimIssuer !== expectedIssuer) return { ok: false, reason: "issuer" };
-  const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (!audiences.includes(audience)) return { ok: false, reason: "audience" };
-  if (typeof payload.sub !== "string" || payload.sub === "") return { ok: false, reason: "subject" };
-  const skewMs = clockSkewSeconds * 1e3;
-  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return { ok: false, reason: "expiry" };
-  if (now >= payload.exp * 1e3 + skewMs) return { ok: false, reason: "expired" };
-  if (payload.nbf !== void 0) {
-    if (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf)) return { ok: false, reason: "not-before" };
-    if (now < payload.nbf * 1e3 - skewMs) return { ok: false, reason: "not-before" };
-  }
-  if (payload.iat !== void 0) {
-    if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat)) return { ok: false, reason: "issued-at" };
-    if (now < payload.iat * 1e3 - skewMs) return { ok: false, reason: "issued-at" };
-  }
-  return { ok: true, claims: payload };
-}
-function isAllowedIdentityEntry(entry) {
-  return typeof entry === "string" && (EMAIL_ENTRY.test(entry) || DOMAIN_ENTRY.test(entry) || SUB_ENTRY.test(entry));
-}
-function isIdentityAllowed(claims, allowedIdentities) {
-  const email = typeof claims.email === "string" ? claims.email : "";
-  const at = email.lastIndexOf("@");
-  const domain = at > 0 ? email.slice(at + 1).toLowerCase() : "";
-  const sub = typeof claims.sub === "string" ? claims.sub : "";
-  for (const entry of allowedIdentities) {
-    const value = String(entry).trim();
-    if (value === "") continue;
-    if (value.startsWith("@")) {
-      if (domain !== "" && domain === value.slice(1).toLowerCase()) return true;
-    } else if (value.startsWith("sub:")) {
-      if (sub !== "" && sub === value.slice(4)) return true;
-    } else if (email !== "" && email.toLowerCase() === value.toLowerCase()) {
-      return true;
-    }
-  }
-  return false;
-}
-function parseJwks(document) {
-  if (document === null || typeof document !== "object" || !Array.isArray(document.keys)) {
-    throw new Error("JWKS \u54CD\u5E94\u7F3A\u5C11 keys \u6570\u7EC4");
-  }
-  const keys = /* @__PURE__ */ new Map();
-  for (const jwk of document.keys.slice(0, MAX_JWKS_KEYS)) {
-    if (jwk === null || typeof jwk !== "object" || jwk.kty !== "RSA") continue;
-    if (typeof jwk.kid !== "string" || jwk.kid === "") continue;
-    if (jwk.use !== void 0 && jwk.use !== "sig") continue;
-    if (jwk.alg !== void 0 && jwk.alg !== "RS256") continue;
-    try {
-      keys.set(jwk.kid, createPublicKey({ key: jwk, format: "jwk" }));
-    } catch {
-    }
-  }
-  if (keys.size === 0) throw new Error("JWKS \u4E2D\u6CA1\u6709\u53EF\u7528\u7684 RS256 \u516C\u94A5");
-  return keys;
-}
-async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5e3 } = {}) {
-  const response = await fetchImpl(`${issuer}/cdn-cgi/access/certs`, {
-    headers: { accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-  if (!response.ok) throw new Error(`JWKS \u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${response.status}\uFF09`);
-  const declaredLength = Number(response.headers?.get?.("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
-  const text = await readBoundedBody(response);
-  let document;
-  try {
-    document = JSON.parse(text);
-  } catch {
-    throw new Error("JWKS \u54CD\u5E94\u4E0D\u662F JSON");
-  }
-  return parseJwks(document);
-}
-async function readBoundedBody(response) {
-  const body = response.body;
-  if (body !== null && body !== void 0 && typeof body.getReader === "function") {
-    const reader = body.getReader();
-    const chunks = [];
-    let total = 0;
-    for (; ; ) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = Buffer.from(value);
-      total += chunk.byteLength;
-      if (total > MAX_JWKS_BYTES) {
-        await reader.cancel().catch(() => void 0);
-        throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
-      }
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks).toString("utf8");
-  }
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
-  return text;
-}
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-var JwksCache = class {
-  #issuer;
-  #fetchImpl;
-  #logger;
-  #now;
-  #refreshIntervalMs;
-  #retryMs;
-  #minRefreshIntervalMs;
-  #timeoutMs;
-  #keys = /* @__PURE__ */ new Map();
-  #timer;
-  #inFlight;
-  #stopped = false;
-  #generation = 0;
-  #lastAttempt = 0;
-  constructor({
-    issuer,
-    fetchImpl = globalThis.fetch,
-    logger,
-    now = Date.now,
-    refreshIntervalMs = 6 * 60 * 60 * 1e3,
-    retryMs = 60 * 1e3,
-    minRefreshIntervalMs = 15 * 1e3,
-    timeoutMs = 5e3
-  }) {
-    this.#issuer = normalizeIssuer(issuer);
-    this.#fetchImpl = fetchImpl;
-    this.#logger = logger;
-    this.#now = now;
-    this.#refreshIntervalMs = refreshIntervalMs;
-    this.#retryMs = retryMs;
-    this.#minRefreshIntervalMs = minRefreshIntervalMs;
-    this.#timeoutMs = timeoutMs;
-  }
-  /** Last successfully loaded keys, kid -> KeyObject. */
-  get keys() {
-    return this.#keys;
-  }
-  /**
-   * Refresh keys. Concurrent callers share one request. Resolves false on failure.
-   * @returns whether the cache was updated by this call.
-   */
-  refresh() {
-    if (this.#stopped) return Promise.resolve(false);
-    if (this.#inFlight !== void 0) return this.#inFlight;
-    this.#lastAttempt = this.#now();
-    const generation = this.#generation;
-    const run = (async () => {
-      try {
-        const keys = await fetchJwks(this.#issuer, { fetchImpl: this.#fetchImpl, timeoutMs: this.#timeoutMs });
-        if (this.#stopped || generation !== this.#generation) return false;
-        this.#keys = keys;
-        this.#schedule(this.#refreshIntervalMs);
-        return true;
-      } catch (error) {
-        if (this.#stopped || generation !== this.#generation) return false;
-        const kept = this.#keys.size > 0 ? "\u4FDD\u7559\u65E7\u516C\u94A5" : "\u7A0D\u540E\u91CD\u8BD5";
-        this.#logger?.warn?.(`cloudflare-remote: JWKS \u62C9\u53D6\u5931\u8D25\uFF08${errorMessage(error)}\uFF09\uFF0C${kept}`);
-        this.#schedule(this.#retryMs);
-        return false;
-      }
-    })();
-    this.#inFlight = run;
-    const clear = () => {
-      if (this.#inFlight === run) this.#inFlight = void 0;
-    };
-    run.then(clear, clear);
-    return run;
-  }
-  /** Ask for an early refresh after an unknown kid; throttled by the minimum interval. */
-  maybeRefresh() {
-    if (this.#stopped || this.#inFlight !== void 0) return;
-    if (this.#now() - this.#lastAttempt < this.#minRefreshIntervalMs) return;
-    void this.refresh().catch((error) => {
-      this.#logger?.warn?.("cloudflare-remote: JWKS \u5237\u65B0\u5F02\u5E38", error);
-    });
-  }
-  /** Stop timers and ignore any in-flight response. Terminal for this cache. */
-  stop() {
-    this.#stopped = true;
-    this.#generation += 1;
-    if (this.#timer !== void 0) {
-      clearTimeout(this.#timer);
-      this.#timer = void 0;
-    }
-    this.#inFlight = void 0;
-  }
-  #schedule(delay) {
-    if (this.#timer !== void 0) clearTimeout(this.#timer);
-    if (this.#stopped) return;
-    this.#timer = setTimeout(() => {
-      this.#timer = void 0;
-      void this.refresh().catch((error) => {
-        this.#logger?.warn?.("cloudflare-remote: JWKS \u5237\u65B0\u5F02\u5E38", error);
-      });
-    }, delay);
-    this.#timer.unref?.();
-  }
-};
-
-// src/cloudflared.js
-import { promises as fs } from "node:fs";
-var MAX_BACKOFF_MS = 3e4;
-var OUTPUT_RING_BYTES = 8 * 1024;
-var CONNECTED_PATTERN = /Registered tunnel connection/i;
-function buildIngressConfig({ tunnelId, credentialsFile, publicHostname, origin }) {
-  const q = (value) => JSON.stringify(value);
-  return [
-    `tunnel: ${q(tunnelId)}`,
-    `credentials-file: ${q(credentialsFile)}`,
-    "ingress:",
-    `  - hostname: ${q(publicHostname)}`,
-    `    service: ${q(origin)}`,
-    "  - service: http_status:404",
-    ""
-  ].join("\n");
-}
-function buildInvocation({ mode, executable, configPath, tunnelId, token }) {
-  if (mode === "local") {
-    if (typeof configPath !== "string" || configPath === "" || typeof tunnelId !== "string" || tunnelId === "") {
-      throw new Error("local \u6A21\u5F0F\u7F3A\u5C11 configPath \u6216 tunnelId");
-    }
-    return {
-      argv: [executable, "tunnel", "--no-autoupdate", "--config", configPath, "run", tunnelId],
-      env: {}
-    };
-  }
-  if (mode === "token") {
-    if (typeof token !== "string" || token === "") throw new Error("token \u6A21\u5F0F\u7F3A\u5C11 tunnel token");
-    return {
-      argv: [executable, "tunnel", "--no-autoupdate", "run"],
-      env: { TUNNEL_TOKEN: token }
-    };
-  }
-  throw new Error(`\u672A\u77E5 tunnelMode: ${String(mode)}`);
-}
-function buildChildEnv(ambient = process.env, { token } = {}) {
-  const env = {};
-  for (const key of Object.keys(ambient)) {
-    if (key.startsWith("TUNNEL_")) env[key] = void 0;
-  }
-  env.TUNNEL_LOGLEVEL = "info";
-  if (token !== void 0) env.TUNNEL_TOKEN = token;
-  return env;
-}
-function errorMessage2(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-async function waitForExit(handle, timeoutMs) {
-  try {
-    return await handle.waitForExit(AbortSignal.timeout(timeoutMs));
-  } catch {
-    return false;
-  }
-}
-var CloudflaredSupervisor = class {
-  #subprocess;
-  #logger;
-  #config;
-  #token;
-  #tempDir;
-  #configPath;
-  #stopped = false;
-  #handle;
-  #retryTimer;
-  #restarts = 0;
-  #startedAt = 0;
-  #connected = false;
-  constructor({ subprocess, logger, config, token, tempDir, configPath }) {
-    this.#subprocess = subprocess;
-    this.#logger = logger;
-    this.#config = config;
-    this.#token = token;
-    this.#tempDir = tempDir;
-    this.#configPath = configPath;
-  }
-  /** Begin supervising cloudflared. Never throws to the caller; failures retry with backoff. */
-  start() {
-    void this.#spawnLoop().catch((error) => {
-      if (this.#stopped) return;
-      this.#logger?.warn?.("cloudflare-remote: cloudflared \u76D1\u7763\u5FAA\u73AF\u5F02\u5E38", error);
-      this.#backoff();
-    });
-  }
-  /**
-   * Stop supervising and terminate the child. Resolves only after the child is
-   * confirmed exited (state directory removed) or the warning above was logged.
-   */
-  async stop() {
-    this.#stopped = true;
-    if (this.#retryTimer !== void 0) {
-      clearTimeout(this.#retryTimer);
-      this.#retryTimer = void 0;
-    }
-    const handle = this.#handle;
-    this.#handle = void 0;
-    if (handle !== void 0) {
-      try {
-        handle.terminate();
-      } catch (error) {
-        this.#logger?.warn?.("cloudflare-remote: \u7EC8\u6B62 cloudflared \u5931\u8D25", error);
-      }
-      let exited = await waitForExit(handle, 6e3);
-      if (!exited) {
-        try {
-          handle.terminate();
-        } catch (error) {
-          this.#logger?.warn?.("cloudflare-remote: \u518D\u6B21\u7EC8\u6B62 cloudflared \u5931\u8D25", error);
-        }
-        exited = await waitForExit(handle, 3e3);
-      }
-      if (!exited) {
-        this.#logger?.warn?.(`cloudflare-remote: cloudflared \u672A\u5728\u671F\u9650\u5185\u9000\u51FA\uFF1B\u4FDD\u7559\u4E34\u65F6\u76EE\u5F55 ${this.#tempDir}`);
-        return;
-      }
-    }
-    try {
-      await fs.rm(this.#tempDir, { recursive: true, force: true });
-    } catch (error) {
-      this.#logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
-    }
-  }
-  async #spawnLoop() {
-    if (this.#stopped) return;
-    let executable;
-    try {
-      executable = await this.#subprocess.resolveExecutable(this.#config.cloudflaredPath || "cloudflared");
-    } catch (error) {
-      if (this.#stopped) return;
-      this.#logger?.warn?.("cloudflare-remote: \u627E\u4E0D\u5230\u53EF\u6267\u884C\u7684 cloudflared", error);
-      this.#backoff();
-      return;
-    }
-    if (this.#stopped) return;
-    let invocation;
-    try {
-      invocation = buildInvocation({
-        mode: this.#config.tunnelMode,
-        executable,
-        configPath: this.#configPath,
-        tunnelId: this.#config.tunnelId,
-        token: this.#token
-      });
-    } catch (error) {
-      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u53C2\u6570\u65E0\u6548\uFF08${errorMessage2(error)}\uFF09`);
-      return;
-    }
-    let handle;
-    try {
-      handle = this.#subprocess.spawn({
-        argv: invocation.argv,
-        cwd: this.#tempDir,
-        stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-        graceMs: 5e3,
-        env: buildChildEnv(process.env, { token: invocation.env.TUNNEL_TOKEN })
-      });
-    } catch (error) {
-      if (this.#stopped) return;
-      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u542F\u52A8\u5931\u8D25\uFF08${errorMessage2(error)}\uFF09`);
-      this.#backoff();
-      return;
-    }
-    this.#handle = handle;
-    this.#startedAt = Date.now();
-    this.#connected = false;
-    this.#watch(handle);
-    const onEnd = () => {
-      if (this.#handle === handle) this.#handle = void 0;
-      if (this.#stopped) return;
-      if (Date.now() - this.#startedAt >= 6e4) this.#restarts = 0;
-    };
-    handle.done.then((outcome) => {
-      onEnd();
-      if (this.#stopped) return;
-      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u9000\u51FA\uFF08code=${outcome.exitCode} signal=${outcome.signal}\uFF09`);
-      this.#backoff();
-    }, (error) => {
-      onEnd();
-      if (this.#stopped) return;
-      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u8FDB\u7A0B\u5931\u8D25\uFF08${errorMessage2(error)}\uFF09`);
-      this.#backoff();
-    });
-  }
-  #watch(handle) {
-    let ring = "";
-    const consume = (stream) => {
-      if (stream === void 0 || stream === null) return;
-      stream.on("data", (chunk) => {
-        ring = (ring + chunk.toString("utf8")).slice(-OUTPUT_RING_BYTES);
-        if (!this.#connected && CONNECTED_PATTERN.test(ring)) {
-          this.#connected = true;
-          this.#logger?.info?.("cloudflare-remote: cloudflared \u5DF2\u8FDE\u63A5 Cloudflare \u8FB9\u7F18");
-        }
-      });
-      stream.on("error", (error) => {
-        this.#logger?.warn?.("cloudflare-remote: cloudflared \u8F93\u51FA\u6D41\u9519\u8BEF", error);
-      });
-    };
-    consume(handle.stdout);
-    consume(handle.stderr);
-  }
-  #backoff() {
-    if (this.#stopped) return;
-    const delay = Math.min(1e3 * 2 ** Math.min(this.#restarts, 5), MAX_BACKOFF_MS);
-    this.#restarts += 1;
-    if (this.#retryTimer !== void 0) clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => {
-      this.#retryTimer = void 0;
-      void this.#spawnLoop().catch((error) => {
-        if (this.#stopped) return;
-        this.#logger?.warn?.("cloudflare-remote: cloudflared \u76D1\u7763\u5FAA\u73AF\u5F02\u5E38", error);
-        this.#backoff();
-      });
-    }, delay);
-  }
-};
-
-// src/config.js
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
 
 // node_modules/.pnpm/@deepseek-ai+cosmokit@1.10.0/node_modules/@deepseek-ai/cosmokit/lib/index.js
 function isNullable(value) {
@@ -1355,34 +871,617 @@ defineMethod("transform", [
   "preserve"
 ], ({ inner }, isInner) => inner.toString(isInner));
 
+// src/access-jwt.js
+import { createPublicKey, verify as verifySignature } from "node:crypto";
+
+// src/errors.js
+function errorMessage(error) {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return Object.prototype.toString.call(error);
+  }
+}
+
+// src/access-jwt.js
+var BASE64URL = /^[A-Za-z0-9_-]+$/;
+var MAX_TOKEN_LENGTH = 8 * 1024;
+var MAX_JWKS_BYTES = 64 * 1024;
+var MAX_JWKS_KEYS = 16;
+var EMAIL_ENTRY = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var DOMAIN_ENTRY = /^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+var SUB_ENTRY = /^sub:\S+$/;
+var MAX_CLOCK_SKEW_SECONDS = 120;
+function normalizeIssuer(raw) {
+  let value = String(raw ?? "").trim();
+  if (value === "") throw new Error("teamDomain \u5FC5\u586B\uFF0C\u4F8B\u5982 https://your-team.cloudflareaccess.com");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value) && value.toLowerCase() !== "localhost" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value)) {
+    value = `${value}.cloudflareaccess.com`;
+  }
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = `https://${value}`;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("teamDomain \u5FC5\u987B\u662F\u6709\u6548\u7684 https \u5730\u5740");
+  }
+  if (url.protocol !== "https:") throw new Error("teamDomain \u5FC5\u987B\u4F7F\u7528 https");
+  if (url.username !== "" || url.password !== "") throw new Error("teamDomain \u4E0D\u80FD\u5305\u542B\u7528\u6237\u540D\u6216\u5BC6\u7801");
+  if (url.port !== "") throw new Error("teamDomain \u5FC5\u987B\u4F7F\u7528\u6807\u51C6 https \u7AEF\u53E3 443");
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (hostname.includes(":") || /^\d+(?:\.\d+){3}$/.test(hostname)) {
+    throw new Error("teamDomain \u5FC5\u987B\u662F DNS \u57DF\u540D\uFF0C\u4E0D\u80FD\u662F IP \u5730\u5740");
+  }
+  if (hostname === "localhost" || hostname.endsWith(".localhost")) {
+    throw new Error("teamDomain \u4E0D\u80FD\u662F loopback \u4E3B\u673A\u540D");
+  }
+  if (!hostname.includes(".")) throw new Error("teamDomain \u5FC5\u987B\u662F\u5B8C\u6574\u57DF\u540D\uFF08\u4F8B\u5982 your-team.cloudflareaccess.com\uFF09");
+  return `https://${hostname}`;
+}
+function decodeJsonSegment(segment) {
+  if (typeof segment !== "string" || !BASE64URL.test(segment)) return void 0;
+  try {
+    const value = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function decodeJwt(token) {
+  if (typeof token !== "string") return void 0;
+  const compact = token.trim();
+  if (compact === "" || compact.length > MAX_TOKEN_LENGTH) return void 0;
+  const parts = compact.split(".");
+  if (parts.length !== 3 || !BASE64URL.test(parts[2])) return void 0;
+  const header = decodeJsonSegment(parts[0]);
+  const payload = decodeJsonSegment(parts[1]);
+  if (header === void 0 || payload === void 0) return void 0;
+  return {
+    header,
+    payload,
+    signingInput: `${parts[0]}.${parts[1]}`,
+    signature: Buffer.from(parts[2], "base64url")
+  };
+}
+function verifyAccessJwt(token, { issuer, audience, clockSkewSeconds = 30, keys, now = Date.now() }) {
+  if (typeof audience !== "string" || audience.trim() === "") return { ok: false, reason: "audience" };
+  if (typeof clockSkewSeconds !== "number" || !Number.isFinite(clockSkewSeconds) || clockSkewSeconds < 0 || clockSkewSeconds > MAX_CLOCK_SKEW_SECONDS) {
+    return { ok: false, reason: "clock-skew" };
+  }
+  const decoded = decodeJwt(token);
+  if (decoded === void 0) return { ok: false, reason: "malformed" };
+  const { header, payload } = decoded;
+  if (header.alg !== "RS256") return { ok: false, reason: "algorithm" };
+  if (typeof header.kid !== "string" || header.kid === "") return { ok: false, reason: "key-id" };
+  const key = keys.get(header.kid);
+  if (key === void 0) return { ok: false, reason: "unknown-key", unknownKid: true };
+  let signatureValid = false;
+  try {
+    signatureValid = verifySignature("RSA-SHA256", Buffer.from(decoded.signingInput), key, decoded.signature);
+  } catch {
+    signatureValid = false;
+  }
+  if (!signatureValid) return { ok: false, reason: "signature" };
+  const expectedIssuer = normalizeIssuer(issuer);
+  const claimIssuer = typeof payload.iss === "string" ? payload.iss.replace(/\/+$/, "") : "";
+  if (claimIssuer !== expectedIssuer) return { ok: false, reason: "issuer" };
+  const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!audiences.includes(audience)) return { ok: false, reason: "audience" };
+  if (typeof payload.sub !== "string" || payload.sub === "") return { ok: false, reason: "subject" };
+  const skewMs = clockSkewSeconds * 1e3;
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return { ok: false, reason: "expiry" };
+  if (now >= payload.exp * 1e3 + skewMs) return { ok: false, reason: "expired" };
+  if (payload.nbf !== void 0) {
+    if (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf)) return { ok: false, reason: "not-before" };
+    if (now < payload.nbf * 1e3 - skewMs) return { ok: false, reason: "not-before" };
+  }
+  if (payload.iat !== void 0) {
+    if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat)) return { ok: false, reason: "issued-at" };
+    if (now < payload.iat * 1e3 - skewMs) return { ok: false, reason: "issued-at" };
+  }
+  return { ok: true, claims: payload };
+}
+function isAllowedIdentityEntry(entry) {
+  return typeof entry === "string" && (EMAIL_ENTRY.test(entry) || DOMAIN_ENTRY.test(entry) || SUB_ENTRY.test(entry));
+}
+function isIdentityAllowed(claims, allowedIdentities) {
+  if (!Array.isArray(allowedIdentities) || allowedIdentities.length === 0) return true;
+  const email = typeof claims.email === "string" ? claims.email : "";
+  const at = email.lastIndexOf("@");
+  const domain = at > 0 ? email.slice(at + 1).toLowerCase() : "";
+  const sub = typeof claims.sub === "string" ? claims.sub : "";
+  for (const entry of allowedIdentities) {
+    const value = String(entry).trim();
+    if (value === "") continue;
+    if (value.startsWith("@")) {
+      if (domain !== "" && domain === value.slice(1).toLowerCase()) return true;
+    } else if (value.startsWith("sub:")) {
+      if (sub !== "" && sub === value.slice(4)) return true;
+    } else if (email !== "" && email.toLowerCase() === value.toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
+}
+function parseJwks(document) {
+  if (document === null || typeof document !== "object" || !Array.isArray(document.keys)) {
+    throw new Error("JWKS \u54CD\u5E94\u7F3A\u5C11 keys \u6570\u7EC4");
+  }
+  const keys = /* @__PURE__ */ new Map();
+  for (const jwk of document.keys.slice(0, MAX_JWKS_KEYS)) {
+    if (jwk === null || typeof jwk !== "object" || jwk.kty !== "RSA") continue;
+    if (typeof jwk.kid !== "string" || jwk.kid === "") continue;
+    if (jwk.use !== void 0 && jwk.use !== "sig") continue;
+    if (jwk.alg !== void 0 && jwk.alg !== "RS256") continue;
+    try {
+      const key = createPublicKey({ key: jwk, format: "jwk" });
+      if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) continue;
+      keys.set(jwk.kid, key);
+    } catch {
+    }
+  }
+  if (keys.size === 0) throw new Error("JWKS \u4E2D\u6CA1\u6709\u53EF\u7528\u7684 RS256 \u516C\u94A5");
+  return keys;
+}
+async function fetchJwks(issuer, { fetchImpl = globalThis.fetch, timeoutMs = 5e3 } = {}) {
+  const response = await fetchImpl(`${issuer}/cdn-cgi/access/certs`, {
+    headers: { accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!response.ok) {
+    await discardBody(response);
+    throw new Error(`JWKS \u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${response.status}\uFF09`);
+  }
+  const declaredLength = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JWKS_BYTES) {
+    await discardBody(response);
+    throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+  }
+  const text = await readBoundedBody(response);
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    throw new Error("JWKS \u54CD\u5E94\u4E0D\u662F JSON");
+  }
+  return parseJwks(document);
+}
+async function discardBody(response) {
+  try {
+    await response.body?.cancel?.();
+  } catch {
+  }
+}
+async function readBoundedBody(response) {
+  const body = response.body;
+  if (body !== null && body !== void 0 && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.byteLength;
+      if (total > MAX_JWKS_BYTES) {
+        await reader.cancel().catch(() => void 0);
+        throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_JWKS_BYTES) throw new Error("JWKS \u54CD\u5E94\u8FC7\u5927");
+  return text;
+}
+var JwksCache = class {
+  #issuer;
+  #fetchImpl;
+  #logger;
+  #now;
+  #refreshIntervalMs;
+  #retryMs;
+  #minRefreshIntervalMs;
+  #timeoutMs;
+  #maxStaleMs;
+  #keys = /* @__PURE__ */ new Map();
+  #keysFetchedAt = 0;
+  #timer;
+  #inFlight;
+  #stopped = false;
+  #generation = 0;
+  #lastAttempt = 0;
+  constructor({
+    issuer,
+    fetchImpl = globalThis.fetch,
+    logger,
+    now = Date.now,
+    refreshIntervalMs = 6 * 60 * 60 * 1e3,
+    retryMs = 60 * 1e3,
+    minRefreshIntervalMs = 15 * 1e3,
+    timeoutMs = 5e3,
+    maxStaleMs = 24 * 60 * 60 * 1e3
+  }) {
+    this.#issuer = normalizeIssuer(issuer);
+    this.#fetchImpl = fetchImpl;
+    this.#logger = logger;
+    this.#now = now;
+    this.#refreshIntervalMs = refreshIntervalMs;
+    this.#retryMs = retryMs;
+    this.#minRefreshIntervalMs = minRefreshIntervalMs;
+    this.#timeoutMs = timeoutMs;
+    this.#maxStaleMs = maxStaleMs;
+  }
+  /** Last successfully loaded keys, kid -> KeyObject. */
+  get keys() {
+    if (this.#keys.size > 0 && this.#now() - this.#keysFetchedAt > this.#maxStaleMs) {
+      this.#keys = /* @__PURE__ */ new Map();
+      this.#logger?.warn?.("cloudflare-remote: JWKS \u516C\u94A5\u7F13\u5B58\u8D85\u8FC7\u6700\u957F\u9648\u65E7\u671F\uFF0C\u5DF2\u6E05\u7A7A\u5E76\u89E6\u53D1\u5237\u65B0");
+      this.maybeRefresh();
+    }
+    return this.#keys;
+  }
+  /**
+   * Refresh keys. Concurrent callers share one request. Resolves false on failure.
+   * @returns whether the cache was updated by this call.
+   */
+  refresh() {
+    if (this.#stopped) return Promise.resolve(false);
+    if (this.#inFlight !== void 0) return this.#inFlight;
+    this.#lastAttempt = this.#now();
+    const generation = this.#generation;
+    const run = (async () => {
+      try {
+        const keys = await fetchJwks(this.#issuer, { fetchImpl: this.#fetchImpl, timeoutMs: this.#timeoutMs });
+        if (this.#stopped || generation !== this.#generation) return false;
+        this.#keys = keys;
+        this.#keysFetchedAt = this.#now();
+        this.#schedule(this.#refreshIntervalMs);
+        return true;
+      } catch (error) {
+        if (this.#stopped || generation !== this.#generation) return false;
+        if (this.#keys.size > 0 && this.#now() - this.#keysFetchedAt > this.#maxStaleMs) {
+          this.#keys = /* @__PURE__ */ new Map();
+          this.#logger?.warn?.(`cloudflare-remote: JWKS \u62C9\u53D6\u5931\u8D25\uFF08${errorMessage(error)}\uFF09\uFF0C\u65E7\u516C\u94A5\u5DF2\u8D85\u8FC7\u6700\u957F\u9648\u65E7\u671F\u5E76\u6E05\u7A7A`);
+        } else {
+          const kept = this.#keys.size > 0 ? "\u4FDD\u7559\u65E7\u516C\u94A5" : "\u7A0D\u540E\u91CD\u8BD5";
+          this.#logger?.warn?.(`cloudflare-remote: JWKS \u62C9\u53D6\u5931\u8D25\uFF08${errorMessage(error)}\uFF09\uFF0C${kept}`);
+        }
+        this.#schedule(this.#retryMs);
+        return false;
+      }
+    })();
+    this.#inFlight = run;
+    const clear = () => {
+      if (this.#inFlight === run) this.#inFlight = void 0;
+    };
+    run.then(clear, clear);
+    return run;
+  }
+  /** Ask for an early refresh after an unknown kid; throttled by the minimum interval. */
+  maybeRefresh() {
+    if (this.#stopped || this.#inFlight !== void 0) return;
+    if (this.#now() - this.#lastAttempt < this.#minRefreshIntervalMs) return;
+    void this.refresh().catch((error) => {
+      this.#logger?.warn?.("cloudflare-remote: JWKS \u5237\u65B0\u5F02\u5E38", error);
+    });
+  }
+  /** Stop timers and ignore any in-flight response. Terminal for this cache. */
+  stop() {
+    this.#stopped = true;
+    this.#generation += 1;
+    if (this.#timer !== void 0) {
+      clearTimeout(this.#timer);
+      this.#timer = void 0;
+    }
+    this.#inFlight = void 0;
+  }
+  #schedule(delay) {
+    if (this.#timer !== void 0) clearTimeout(this.#timer);
+    if (this.#stopped) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = void 0;
+      void this.refresh().catch((error) => {
+        this.#logger?.warn?.("cloudflare-remote: JWKS \u5237\u65B0\u5F02\u5E38", error);
+      });
+    }, delay);
+    this.#timer.unref?.();
+  }
+};
+
+// src/cloudflared.js
+import { promises as fs } from "node:fs";
+var MAX_BACKOFF_MS = 3e4;
+var OUTPUT_RING_BYTES = 8 * 1024;
+var CONNECTED_PATTERN = /Registered tunnel connection/i;
+function buildIngressConfig({ tunnelId, credentialsFile, publicHostname, origin }) {
+  const q = (value) => JSON.stringify(value);
+  return [
+    `tunnel: ${q(tunnelId)}`,
+    `credentials-file: ${q(credentialsFile)}`,
+    "ingress:",
+    `  - hostname: ${q(publicHostname)}`,
+    `    service: ${q(origin)}`,
+    "  - service: http_status:404",
+    ""
+  ].join("\n");
+}
+function buildInvocation({ mode, executable, configPath, tunnelId, token }) {
+  if (mode === "local") {
+    if (typeof configPath !== "string" || configPath === "" || typeof tunnelId !== "string" || tunnelId === "") {
+      throw new Error("local \u6A21\u5F0F\u7F3A\u5C11 configPath \u6216 tunnelId");
+    }
+    return {
+      argv: [executable, "tunnel", "--no-autoupdate", "--config", configPath, "run", tunnelId],
+      env: {}
+    };
+  }
+  if (mode === "token") {
+    if (typeof token !== "string" || token === "") throw new Error("token \u6A21\u5F0F\u7F3A\u5C11 tunnel token");
+    return {
+      argv: [executable, "tunnel", "--no-autoupdate", "run"],
+      env: { TUNNEL_TOKEN: token }
+    };
+  }
+  throw new Error(`\u672A\u77E5 tunnelMode: ${String(mode)}`);
+}
+function buildChildEnv(ambient = process.env, { token } = {}) {
+  const env = {};
+  for (const key of Object.keys(ambient)) {
+    if (/^(?:TUNNEL_|CLOUDFLARE_)/i.test(key)) env[key] = void 0;
+  }
+  env.TUNNEL_LOGLEVEL = "info";
+  if (token !== void 0) env.TUNNEL_TOKEN = token;
+  return env;
+}
+async function waitForExit(handle, timeoutMs) {
+  try {
+    return await handle.waitForExit(AbortSignal.timeout(timeoutMs));
+  } catch {
+    return false;
+  }
+}
+var CloudflaredSupervisor = class {
+  #subprocess;
+  #logger;
+  #config;
+  #token;
+  #tempDir;
+  #configPath;
+  #stopped = false;
+  #started = false;
+  #stopPromise;
+  #handle;
+  #retryTimer;
+  #restarts = 0;
+  #startedAt = 0;
+  #connected = false;
+  constructor({ subprocess, logger, config, token, tempDir, configPath }) {
+    this.#subprocess = subprocess;
+    this.#logger = logger;
+    this.#config = config;
+    this.#token = token;
+    this.#tempDir = tempDir;
+    this.#configPath = configPath;
+  }
+  /** Begin supervising cloudflared. Never throws to the caller; failures retry with backoff. */
+  start() {
+    if (this.#started || this.#stopped) return;
+    this.#started = true;
+    void this.#spawnLoop().catch((error) => {
+      if (this.#stopped) return;
+      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u76D1\u7763\u5FAA\u73AF\u5F02\u5E38\uFF08${errorMessage(error)}\uFF09`);
+      this.#backoff();
+    });
+  }
+  /**
+   * Stop supervising and terminate the child. Resolves only after the child is
+   * confirmed exited (state directory removed) or the warning above was logged.
+   * Concurrent callers share the same stop operation.
+   */
+  stop() {
+    if (this.#stopPromise !== void 0) return this.#stopPromise;
+    this.#stopped = true;
+    this.#stopPromise = this.#doStop();
+    return this.#stopPromise;
+  }
+  async #doStop() {
+    if (this.#retryTimer !== void 0) {
+      clearTimeout(this.#retryTimer);
+      this.#retryTimer = void 0;
+    }
+    const handle = this.#handle;
+    this.#handle = void 0;
+    if (handle !== void 0) {
+      try {
+        handle.terminate();
+      } catch (error) {
+        this.#logger?.warn?.(`cloudflare-remote: \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+      }
+      let exited = await waitForExit(handle, 6e3);
+      if (!exited) {
+        try {
+          handle.terminate();
+        } catch (error) {
+          this.#logger?.warn?.(`cloudflare-remote: \u518D\u6B21\u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+        }
+        exited = await waitForExit(handle, 3e3);
+      }
+      if (!exited) {
+        let signaled = false;
+        if (typeof handle.kill === "function") {
+          try {
+            handle.kill("SIGKILL");
+            signaled = true;
+          } catch (error) {
+            if (error?.code !== "ESRCH") {
+              this.#logger?.warn?.(`cloudflare-remote: SIGKILL \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+            }
+          }
+        }
+        exited = await waitForExit(handle, signaled ? 2e3 : 500);
+        if (!exited) {
+          this.#logger?.warn?.(`cloudflare-remote: cloudflared \u672A\u5728\u671F\u9650\u5185\u9000\u51FA\uFF1B\u4FDD\u7559\u4E34\u65F6\u76EE\u5F55 ${this.#tempDir}`);
+          return;
+        }
+      }
+    }
+    try {
+      await fs.rm(this.#tempDir, { recursive: true, force: true });
+    } catch (error) {
+      this.#logger?.warn?.(`cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+    }
+  }
+  async #spawnLoop() {
+    if (this.#stopped) return;
+    let executable;
+    try {
+      executable = await this.#subprocess.resolveExecutable(this.#config.cloudflaredPath || "cloudflared");
+    } catch (error) {
+      if (this.#stopped) return;
+      this.#logger?.warn?.("cloudflare-remote: \u627E\u4E0D\u5230\u53EF\u6267\u884C\u7684 cloudflared", error);
+      this.#backoff();
+      return;
+    }
+    if (this.#stopped) return;
+    let invocation;
+    try {
+      invocation = buildInvocation({
+        mode: this.#config.tunnelMode,
+        executable,
+        configPath: this.#configPath,
+        tunnelId: this.#config.tunnelId,
+        token: this.#token
+      });
+    } catch (error) {
+      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u53C2\u6570\u65E0\u6548\uFF08${errorMessage(error)}\uFF09`);
+      return;
+    }
+    let handle;
+    try {
+      handle = this.#subprocess.spawn({
+        argv: invocation.argv,
+        cwd: this.#tempDir,
+        stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+        graceMs: 5e3,
+        env: buildChildEnv(process.env, { token: invocation.env.TUNNEL_TOKEN })
+      });
+    } catch (error) {
+      if (this.#stopped) return;
+      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u542F\u52A8\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+      this.#backoff();
+      return;
+    }
+    this.#handle = handle;
+    this.#startedAt = performance.now();
+    this.#connected = false;
+    this.#watch(handle);
+    const onEnd = () => {
+      if (this.#handle === handle) this.#handle = void 0;
+      if (this.#stopped) return;
+      if (performance.now() - this.#startedAt >= 6e4) this.#restarts = 0;
+    };
+    handle.done.then((outcome) => {
+      onEnd();
+      if (this.#stopped) return;
+      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u9000\u51FA\uFF08code=${outcome.exitCode} signal=${outcome.signal}\uFF09`);
+      this.#backoff();
+    }, (error) => {
+      onEnd();
+      if (this.#stopped) return;
+      this.#logger?.warn?.(`cloudflare-remote: cloudflared \u8FDB\u7A0B\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+      this.#backoff();
+    });
+  }
+  #watch(handle) {
+    let ring = "";
+    const consume = (stream) => {
+      if (stream === void 0 || stream === null) return;
+      stream.on("data", (chunk) => {
+        if (this.#connected) return;
+        ring = (ring + chunk.toString("utf8")).slice(-OUTPUT_RING_BYTES);
+        if (CONNECTED_PATTERN.test(ring)) {
+          this.#connected = true;
+          ring = "";
+          this.#logger?.info?.("cloudflare-remote: cloudflared \u5DF2\u8FDE\u63A5 Cloudflare \u8FB9\u7F18");
+        }
+      });
+      stream.on("error", (error) => {
+        this.#logger?.warn?.(`cloudflare-remote: cloudflared \u8F93\u51FA\u6D41\u9519\u8BEF\uFF08${errorMessage(error)}\uFF09`);
+      });
+    };
+    consume(handle.stdout);
+    consume(handle.stderr);
+  }
+  #backoff() {
+    if (this.#stopped) return;
+    const base = Math.min(1e3 * 2 ** Math.min(this.#restarts, 5), MAX_BACKOFF_MS);
+    const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+    this.#restarts += 1;
+    if (this.#retryTimer !== void 0) clearTimeout(this.#retryTimer);
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = void 0;
+      void this.#spawnLoop().catch((error) => {
+        if (this.#stopped) return;
+        this.#logger?.warn?.(`cloudflare-remote: cloudflared \u76D1\u7763\u5FAA\u73AF\u5F02\u5E38\uFF08${errorMessage(error)}\uFF09`);
+        this.#backoff();
+      });
+    }, delay);
+    this.#retryTimer.unref?.();
+  }
+};
+
 // src/config.js
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 var TUNNEL_TOKEN_REF = "CLOUDFLARE_TUNNEL_TOKEN";
-var Config = Schema.object({
-  enabled: Schema.boolean().default(false).description("\u662F\u5426\u542F\u7528 Cloudflare Access \u8FDC\u7A0B\u8BBF\u95EE\uFF1B\u9ED8\u8BA4\u5173\u95ED\uFF0C\u5173\u95ED\u65F6\u4E0D\u6CE8\u518C\u4EFB\u4F55\u4E1C\u897F\u4E5F\u4E0D\u542F\u52A8 cloudflared\u3002"),
-  publicHostname: Schema.string().default("").description("\u516C\u7F51\u4E3B\u673A\u540D\uFF08\u88F8\u4E3B\u673A\u540D\uFF0C\u5982 dsh.example.com\uFF1B\u4E0D\u542B\u534F\u8BAE\u3001\u7AEF\u53E3\u3001\u8DEF\u5F84\uFF09\u3002"),
-  teamDomain: Schema.string().default("").description("Cloudflare Zero Trust \u56E2\u961F\u57DF\uFF0C\u5982 https://your-team.cloudflareaccess.com\uFF08\u53EF\u7701 https://\uFF09\u3002"),
-  audience: Schema.string().default("").description("Access \u5E94\u7528\u7684 Application Audience (AUD) Tag\u3002"),
-  allowedIdentities: Schema.array(String).default([]).description("\u5141\u8BB8\u7684\u8EAB\u4EFD\uFF1A\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D\uFF0C\u6216 sub:<subject>\uFF08\u7528\u6237 token\uFF09\uFF1B\u81F3\u5C11\u4E00\u9879\u3002Access service token \u4E0D\u652F\u6301\u3002"),
-  tunnelMode: Schema.union(["token", "local"]).default("token").description("token\uFF1A\u63A7\u5236\u53F0\u521B\u5EFA\u7684 Tunnel + Tunnel Token\uFF1Blocal\uFF1A\u63D2\u4EF6\u751F\u6210 ingress \u914D\u7F6E\u5E76\u6307\u5411 DSH \u5B9E\u9645\u76D1\u542C\u5730\u5740\u3002"),
-  tunnelTokenFile: Schema.string().default("").description("\u53EF\u9009\uFF08\u65E7\u65B9\u5F0F\uFF09\uFF1A\u4FDD\u5B58 Tunnel token \u7684\u6587\u4EF6\u8DEF\u5F84\uFF08\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u6743\u9650 0600\uFF09\uFF1B\u4E00\u822C\u8BF7\u6539\u7528\u8BBE\u7F6E\u9875\u4FDD\u5B58\u7684 Tunnel Token\u3002"),
-  tunnelId: Schema.string().default("").description("local \u6A21\u5F0F\u5FC5\u586B\uFF1Acloudflared Tunnel \u7684 UUID \u6216\u540D\u79F0\u3002"),
-  credentialsFile: Schema.string().default("").description("local \u6A21\u5F0F\uFF1Acloudflared credentials JSON \u8DEF\u5F84\uFF1B\u7559\u7A7A\u4EC5\u5F53 tunnelId \u662F UUID \u65F6\u9ED8\u8BA4 ~/.cloudflared/<UUID>.json\u3002"),
-  cloudflaredPath: Schema.string().default("").description("cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\uFF1B\u7559\u7A7A\u5219\u4ECE PATH \u67E5\u627E\u3002macOS \u684C\u9762\u542F\u52A8\u5EFA\u8BAE\u586B\u7EDD\u5BF9\u8DEF\u5F84\u3002"),
-  clockSkewSeconds: Schema.number().default(30).description("JWT \u7684 exp / nbf / iat \u5141\u8BB8\u7684\u65F6\u949F\u504F\u5DEE\uFF080\u2013120 \u79D2\uFF09\u3002"),
-  credentialRevision: Schema.string().default("").description("\u5185\u90E8\u5B57\u6BB5\uFF1A\u8BBE\u7F6E\u9875\u4FDD\u5B58/\u6E05\u9664 Tunnel Token \u65F6\u66F4\u65B0\u4EE5\u89E6\u53D1\u63D2\u4EF6\u91CD\u8F7D\uFF1B\u8BF7\u52FF\u624B\u6539\u3002")
-});
-var MAX_TIMER_SAFE_SECONDS = 120;
+var MAX_CLOCK_SKEW_SECONDS2 = 120;
 var TUNNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var TUNNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function expandHome(value) {
   if (value === "~") return homedir();
-  if (value.startsWith("~/")) return join(homedir(), value.slice(2));
+  if (value.startsWith("~/") || value.startsWith("~\\")) return join(homedir(), value.slice(2));
   return value;
 }
+function isLoopbackHostname(hostname) {
+  const value = (typeof hostname === "string" ? hostname.toLowerCase() : "").replace(/\.$/, "");
+  return value === "localhost" || value.endsWith(".localhost") || value === "[::1]" || value === "::1" || /^127(?:\.\d{1,3}){3}$/.test(value);
+}
 function normalizePublicHostname(raw) {
-  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  let value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (value === "") throw new Error("publicHostname \u5FC5\u586B\uFF08\u4F8B\u5982 dsh.example.com\uFF09");
-  if (value.includes("://") || /[\s/?#@*]/.test(value)) {
+  if (value.includes("\\")) throw new Error("publicHostname \u4E0D\u80FD\u5305\u542B\u53CD\u659C\u6760");
+  if (value.includes("://")) {
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Error("publicHostname \u4E0D\u662F\u6709\u6548\u7684\u4E3B\u673A\u540D");
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error("publicHostname \u5FC5\u987B\u662F\u4E3B\u673A\u540D\u6216 http(s) \u7F51\u5740");
+    }
+    if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") {
+      throw new Error("publicHostname \u53EA\u80FD\u5305\u542B\u4E3B\u673A\u540D\uFF0C\u4F8B\u5982 https://dsh.example.com");
+    }
+    if (parsed.pathname !== "/" && parsed.pathname !== "") {
+      throw new Error("publicHostname \u5FC5\u987B\u4E0D\u5E26\u8DEF\u5F84\uFF0C\u4F8B\u5982 https://dsh.example.com");
+    }
+    let alternate;
+    try {
+      alternate = new URL(value.replace(/^[a-z][a-z0-9+.-]*:/i, parsed.protocol === "https:" ? "http:" : "https:"));
+    } catch {
+      throw new Error("publicHostname \u4E0D\u662F\u6709\u6548\u7684\u4E3B\u673A\u540D");
+    }
+    if (parsed.port !== "" || alternate.port !== "") {
+      throw new Error("publicHostname \u5FC5\u987B\u662F\u4E0D\u5E26\u7AEF\u53E3\u3001\u8DEF\u5F84\u7684\u88F8\u4E3B\u673A\u540D");
+    }
+    value = parsed.hostname;
+  }
+  if (value.includes("://") || /[\s/?#@*:\\]/.test(value)) {
     throw new Error("publicHostname \u5FC5\u987B\u662F\u4E0D\u5E26\u534F\u8BAE\u3001\u7AEF\u53E3\u3001\u8DEF\u5F84\u7684\u88F8\u4E3B\u673A\u540D");
   }
   let url;
@@ -1391,17 +1490,23 @@ function normalizePublicHostname(raw) {
   } catch {
     throw new Error("publicHostname \u4E0D\u662F\u6709\u6548\u7684\u4E3B\u673A\u540D");
   }
-  if (url.port !== "") throw new Error("publicHostname \u5FC5\u987B\u662F\u4E0D\u5E26\u7AEF\u53E3\u3001\u8DEF\u5F84\u7684\u88F8\u4E3B\u673A\u540D");
-  if (url.host !== value) throw new Error("publicHostname \u5FC5\u987B\u662F\u4E0D\u5E26\u7AEF\u53E3\u3001\u8DEF\u5F84\u7684\u88F8\u4E3B\u673A\u540D");
+  if (url.port !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
+    throw new Error("publicHostname \u5FC5\u987B\u662F\u4E0D\u5E26\u7AEF\u53E3\u3001\u8DEF\u5F84\u7684\u88F8\u4E3B\u673A\u540D");
+  }
   const hostname = url.hostname;
   if (hostname.includes(":") || /^\d+(?:\.\d+){3}$/.test(hostname)) {
     throw new Error("publicHostname \u5FC5\u987B\u662F DNS \u57DF\u540D\uFF0C\u4E0D\u80FD\u662F IP \u5730\u5740");
   }
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) {
+  if (isLoopbackHostname(hostname)) {
     throw new Error("publicHostname \u4E0D\u80FD\u662F loopback \u4E3B\u673A\u540D");
   }
   if (!hostname.includes(".") || hostname.endsWith(".")) {
     throw new Error("publicHostname \u5FC5\u987B\u662F\u5E26\u70B9\u7684\u5B8C\u6574\u57DF\u540D\uFF08\u4F8B\u5982 dsh.example.com\uFF09");
+  }
+  if (hostname.length > 253) throw new Error("publicHostname \u8FC7\u957F\uFF08\u57DF\u540D\u4E0A\u9650 253 \u4E2A\u5B57\u7B26\uFF09");
+  const labels = hostname.split(".");
+  if (labels.some((label) => label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) {
+    throw new Error("publicHostname \u5305\u542B\u65E0\u6548\u7684 DNS \u6807\u7B7E\uFF08\u4E0D\u5141\u8BB8\u524D\u5BFC\u70B9\u3001\u8FDE\u7EED\u70B9\u3001\u7A7A\u6807\u7B7E\u6216\u8D85\u957F\u6807\u7B7E\uFF09");
   }
   return hostname;
 }
@@ -1415,20 +1520,20 @@ function requireAllowedIdentities(raw) {
   if (!Array.isArray(raw)) throw new Error("allowedIdentities \u5FC5\u987B\u662F\u5B57\u7B26\u4E32\u6570\u7EC4");
   const identities = [];
   for (const item of raw) {
-    const value = typeof item === "string" ? item.trim() : "";
+    if (typeof item !== "string") {
+      throw new Error("allowedIdentities \u5FC5\u987B\u662F\u5B57\u7B26\u4E32\u6570\u7EC4\uFF08\u4E0D\u652F\u6301\u975E\u5B57\u7B26\u4E32\u9879\uFF09");
+    }
+    const value = item.trim();
     if (value === "") continue;
     if (!isAllowedIdentityEntry(value)) {
       throw new Error(`allowedIdentities \u9879 ${JSON.stringify(value)} \u65E0\u6548\uFF1A\u5E94\u4E3A\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D \u6216 sub:<subject>`);
     }
     if (!identities.includes(value)) identities.push(value);
   }
-  if (identities.length === 0) {
-    throw new Error("allowedIdentities \u81F3\u5C11\u9700\u8981\u4E00\u9879\uFF08\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D \u6216 sub:<subject>\uFF09");
-  }
   return identities;
 }
 function requireClockSkew(raw) {
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > MAX_TIMER_SAFE_SECONDS) {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > MAX_CLOCK_SKEW_SECONDS2) {
     throw new Error("clockSkewSeconds \u5FC5\u987B\u662F 0\u2013120 \u4E4B\u95F4\u7684\u6570\u5B57");
   }
   return raw;
@@ -1454,6 +1559,12 @@ function normalizeConfig(raw) {
   } else {
     throw new Error("tunnelMode \u53EA\u80FD\u662F token \u6216 local");
   }
+  if (config.tunnelTokenFile !== void 0 && typeof config.tunnelTokenFile !== "string") {
+    throw new Error("tunnelTokenFile \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
+  }
+  if (config.credentialsFile !== void 0 && typeof config.credentialsFile !== "string") {
+    throw new Error("credentialsFile \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
+  }
   let tunnelTokenFile = "";
   let tunnelId = "";
   let credentialsFile = "";
@@ -1476,6 +1587,9 @@ function normalizeConfig(raw) {
       credentialsFile = requireAbsolutePath(rawCredentials, "credentialsFile");
     }
   }
+  if (config.cloudflaredPath !== void 0 && typeof config.cloudflaredPath !== "string") {
+    throw new Error("cloudflaredPath \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
+  }
   const rawExecutable = typeof config.cloudflaredPath === "string" ? config.cloudflaredPath.trim() : "";
   return {
     publicHostname,
@@ -1487,8 +1601,80 @@ function normalizeConfig(raw) {
     tunnelTokenFile,
     tunnelId,
     credentialsFile,
-    cloudflaredPath: rawExecutable
+    cloudflaredPath: rawExecutable === "" ? "" : expandHome(rawExecutable)
   };
+}
+
+// src/files.js
+import { constants as bufferConstants } from "node:buffer";
+import { constants as fsConstants, promises as fs2 } from "node:fs";
+var MAX_TUNNEL_TOKEN_FILE_BYTES = 64 * 1024;
+function openReadOnly() {
+  return fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0);
+}
+function assertSecureStat(stat) {
+  if (process.platform === "win32") return;
+  if ((stat.mode & 18) !== 0) {
+    throw new Error("\u6587\u4EF6\u6743\u9650\u8FC7\u5BBD\uFF08\u7EC4\u6216\u5176\u4ED6\u7528\u6237\u53EF\u5199\uFF09");
+  }
+  if (typeof process.getuid === "function") {
+    const uid = process.getuid();
+    if (stat.uid !== uid && stat.uid !== 0) {
+      throw new Error("\u6587\u4EF6\u5C5E\u4E3B\u4E0E\u5F53\u524D\u7528\u6237\u4E0D\u4E00\u81F4");
+    }
+  }
+}
+async function openRegularFile(filePath) {
+  if (!fsConstants.O_NOFOLLOW) {
+    const linkStat = await fs2.lstat(filePath);
+    if (linkStat.isSymbolicLink()) throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
+  }
+  let handle;
+  try {
+    handle = await fs2.open(filePath, openReadOnly());
+  } catch (error) {
+    if (error?.code === "ELOOP" || error?.code === "EMLINK") throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
+    assertSecureStat(stat);
+    return { handle, stat };
+  } catch (error) {
+    await handle.close().catch(() => void 0);
+    throw error;
+  }
+}
+async function assertReadableRegularFile(filePath) {
+  const { handle } = await openRegularFile(filePath);
+  await handle.close();
+}
+async function readTunnelTokenFile(filePath, { maxBytes = MAX_TUNNEL_TOKEN_FILE_BYTES, onInsecurePermissions } = {}) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError("maxBytes \u5FC5\u987B\u662F\u6B63\u6574\u6570");
+  if (maxBytes > bufferConstants.MAX_LENGTH - 1) throw new RangeError("maxBytes \u8D85\u8FC7 Buffer \u4E0A\u9650");
+  const { handle, stat } = await openRegularFile(filePath);
+  try {
+    if (stat.size > maxBytes) throw new Error("\u6587\u4EF6\u8FC7\u5927");
+    if (process.platform !== "win32" && (stat.mode & 63) !== 0) {
+      onInsecurePermissions?.(stat.mode);
+    }
+    const buffer = Buffer.alloc(maxBytes + 1);
+    try {
+      let total = 0;
+      while (total < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      if (total > maxBytes) throw new Error("\u6587\u4EF6\u8FC7\u5927");
+      return buffer.subarray(0, total).toString("utf8");
+    } finally {
+      buffer.fill(0);
+    }
+  } finally {
+    await handle.close();
+  }
 }
 
 // src/peers.js
@@ -1501,6 +1687,7 @@ var PeerStore = class {
   #now;
   #byKey = /* @__PURE__ */ new Map();
   #owned = /* @__PURE__ */ new Map();
+  #disposed = false;
   /**
    * @param options - peer factory (typically `ctx.connection.createPeer`), cap and clock.
    */
@@ -1528,6 +1715,7 @@ var PeerStore = class {
    * @param key - stable login key derived from the verified claims.
    */
   acquire(claims, key) {
+    if (this.#disposed) return void 0;
     if (typeof claims?.exp !== "number" || !Number.isFinite(claims.exp)) return void 0;
     const nowMs = this.#now();
     const expMs = claims.exp * 1e3 + this.#clockSkewMs;
@@ -1551,6 +1739,17 @@ var PeerStore = class {
       this.#logger?.warn?.("cloudflare-remote: \u521B\u5EFA DSH Peer \u5931\u8D25", error);
       return void 0;
     }
+    if (peer?.signal?.aborted) {
+      try {
+        const pending = peer.dispose();
+        Promise.resolve(pending).catch((error) => {
+          this.#logger?.warn?.("cloudflare-remote: \u91CA\u653E DSH Peer \u5931\u8D25", error);
+        });
+      } catch (error) {
+        this.#logger?.warn?.("cloudflare-remote: \u91CA\u653E DSH Peer \u5931\u8D25", error);
+      }
+      return void 0;
+    }
     const entry = { key, peer, expMs, sockets: /* @__PURE__ */ new Set(), timer: void 0, removed: false };
     this.#byKey.set(key, entry);
     this.#owned.set(peer.id, entry);
@@ -1558,17 +1757,20 @@ var PeerStore = class {
       if (!entry.removed) this.#release(entry, false);
     }, { once: true });
     this.#arm(entry);
+    if (entry.removed) return void 0;
     return peer;
   }
   /**
    * Remember an admitted upgrade socket so it can be destroyed with its login.
    * @param peerId - admitted Peer id.
    * @param socket - upgraded transport.
-   * @returns whether the Peer belongs to this store.
+   * @returns whether an owned Peer now tracks the live socket.
    */
   attachSocket(peerId, socket) {
+    if (this.#disposed) return false;
     const entry = this.#owned.get(peerId);
     if (entry === void 0) return false;
+    if (socket.destroyed) return false;
     entry.sockets.add(socket);
     socket.once("close", () => {
       entry.sockets.delete(socket);
@@ -1577,6 +1779,7 @@ var PeerStore = class {
   }
   /** Release every cached Peer, socket and timer. */
   dispose() {
+    this.#disposed = true;
     for (const entry of [...this.#owned.values()]) this.#release(entry, true);
     this.#byKey.clear();
     this.#owned.clear();
@@ -1594,6 +1797,7 @@ var PeerStore = class {
       if (this.#now() >= entry.expMs) this.#release(entry, true);
       else this.#arm(entry);
     }, Math.min(delay, MAX_TIMER_MS));
+    entry.timer.unref?.();
   }
   #release(entry, disposePeer) {
     if (entry.removed) return;
@@ -1633,70 +1837,138 @@ function classifyProbeStatus(status) {
   if (status === 403) return "untrusted";
   return "unknown";
 }
-function probeOnce(origin, hostname, timeoutMs) {
+function probeOnce(origin, hostname, timeoutMs, signal) {
   return new Promise((resolve2) => {
+    let settled = false;
+    let req;
+    const onAbort = () => {
+      finish(0);
+      req?.destroy();
+    };
+    const finish = (status) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve2(status);
+    };
+    if (signal?.aborted) {
+      finish(0);
+      return;
+    }
     let url;
     try {
       url = new URL(origin);
     } catch {
-      resolve2(0);
+      finish(0);
+      return;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      finish(0);
       return;
     }
     const transport = url.protocol === "https:" ? https : http;
-    const req = transport.request(url, {
-      method: "GET",
-      headers: { host: hostname, connection: "close" },
-      timeout: timeoutMs
-    }, (res) => {
-      res.resume();
-      resolve2(res.statusCode ?? 0);
-    });
+    try {
+      req = transport.request(url, {
+        method: "GET",
+        // Probe the local listener directly: never route this through an ambient
+        // HTTP(S)_PROXY agent, which would also rewrite/validate the Host header.
+        agent: false,
+        headers: { host: hostname, connection: "close" },
+        timeout: timeoutMs
+      }, (res) => {
+        res.resume();
+        finish(res.statusCode ?? 0);
+      });
+    } catch {
+      finish(0);
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     req.on("timeout", () => {
+      finish(0);
       req.destroy();
     });
     req.on("error", () => {
-      resolve2(0);
+      finish(0);
     });
-    req.end();
+    req.on("close", () => {
+      finish(0);
+    });
+    try {
+      req.end();
+    } catch {
+      finish(0);
+    }
   });
 }
-async function probeTrustedHost(origin, hostname, { timeoutMs = 2e3, retries = 5, retryDelayMs = 200 } = {}) {
+function wait(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve2) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve2();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+async function probeTrustedHost(origin, hostname, { timeoutMs = 2e3, retries = 5, retryDelayMs = 200, signal } = {}) {
   let status = 0;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    status = await probeOnce(origin, hostname, timeoutMs);
+    if (signal?.aborted) return { verdict: "unknown", status };
+    status = await probeOnce(origin, hostname, timeoutMs, signal);
+    if (signal?.aborted) return { verdict: "unknown", status };
     const verdict = classifyProbeStatus(status);
     if (verdict !== "unknown") return { verdict, status };
-    if (attempt < retries) await new Promise((resolve2) => setTimeout(resolve2, retryDelayMs));
+    if (attempt < retries) await wait(retryDelayMs, signal);
   }
   return { verdict: "unknown", status };
 }
 
 // src/index.js
+var Config = Schema.object({
+  enabled: Schema.boolean().default(false).description("\u662F\u5426\u542F\u7528 Cloudflare Access \u8FDC\u7A0B\u8BBF\u95EE\uFF1B\u9ED8\u8BA4\u5173\u95ED\uFF0C\u5173\u95ED\u65F6\u4E0D\u6CE8\u518C\u4EFB\u4F55\u4E1C\u897F\u4E5F\u4E0D\u542F\u52A8 cloudflared\u3002"),
+  publicHostname: Schema.string().default("").description("\u516C\u7F51\u4E3B\u673A\u540D\uFF0C\u5982 dsh.example.com\uFF1B\u4E5F\u53EF\u7C98\u8D34 https://dsh.example.com \u8FD9\u6837\u7684\u5B8C\u6574\u7F51\u5740\uFF0C\u4F1A\u81EA\u52A8\u53D6\u4E3B\u673A\u540D\u3002"),
+  teamDomain: Schema.string().default("").description("Cloudflare Zero Trust \u56E2\u961F\u57DF\uFF0C\u5982 your-team.cloudflareaccess.com\uFF1B\u4E5F\u53EF\u53EA\u586B\u56E2\u961F\u540D your-team\u3002"),
+  audience: Schema.string().default("").description("Access \u5E94\u7528\u7684 Application Audience (AUD) Tag\u3002"),
+  allowedIdentities: Schema.array(String).default([]).description("\u53EF\u9009\uFF1A\u5141\u8BB8\u7684\u8EAB\u4EFD\uFF08\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D\u6216 sub:<subject>\uFF09\u3002\u7559\u7A7A\u65F6\u63A5\u53D7\u8BE5 Access \u5E94\u7528\u5141\u8BB8\u7684\u5168\u90E8\u767B\u5F55\u7528\u6237\u3002"),
+  tunnelMode: Schema.union(["token", "local"]).default("token").description("token\uFF1A\u63A7\u5236\u53F0\u521B\u5EFA\u7684 Tunnel + Tunnel Token\uFF1Blocal\uFF1A\u63D2\u4EF6\u751F\u6210 ingress \u914D\u7F6E\u5E76\u6307\u5411 DSH \u5B9E\u9645\u76D1\u542C\u5730\u5740\u3002"),
+  tunnelTokenFile: Schema.string().default("").description("\u53EF\u9009\uFF08\u65E7\u65B9\u5F0F\uFF09\uFF1A\u4FDD\u5B58 Tunnel token \u7684\u6587\u4EF6\u8DEF\u5F84\uFF08\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u666E\u901A\u6587\u4EF6 \u226464 KiB\uFF0C\u6743\u9650 0600\uFF09\uFF1B\u4E00\u822C\u8BF7\u6539\u7528\u8BBE\u7F6E\u9875\u4FDD\u5B58\u7684 Tunnel Token\u3002"),
+  tunnelId: Schema.string().default("").description("local \u6A21\u5F0F\u5FC5\u586B\uFF1Acloudflared Tunnel \u7684 UUID \u6216\u540D\u79F0\u3002"),
+  credentialsFile: Schema.string().default("").description("local \u6A21\u5F0F\uFF1Acloudflared credentials JSON \u8DEF\u5F84\uFF1B\u7559\u7A7A\u4EC5\u5F53 tunnelId \u662F UUID \u65F6\u9ED8\u8BA4 ~/.cloudflared/<UUID>.json\u3002"),
+  cloudflaredPath: Schema.string().default("").description("cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\uFF1B\u7559\u7A7A\u5219\u4ECE PATH \u67E5\u627E\u3002macOS \u684C\u9762\u542F\u52A8\u5EFA\u8BAE\u586B\u7EDD\u5BF9\u8DEF\u5F84\u3002"),
+  clockSkewSeconds: Schema.number().default(30).description("JWT \u7684 exp / nbf / iat \u5141\u8BB8\u7684\u65F6\u949F\u504F\u5DEE\uFF080\u2013120 \u79D2\uFF09\u3002"),
+  credentialRevision: Schema.string().default("").description("\u5185\u90E8\u5B57\u6BB5\uFF1A\u8BBE\u7F6E\u9875\u4FDD\u5B58/\u6E05\u9664 Tunnel Token \u65F6\u66F4\u65B0\u4EE5\u89E6\u53D1\u63D2\u4EF6\u91CD\u8F7D\uFF1B\u8BF7\u52FF\u624B\u6539\u3002")
+});
 var name = "cloudflare-remote";
 var inject = ["connection", "connection.authentication", "webServer", "subprocess", "credentials"];
-function errorMessage3(error) {
-  return error instanceof Error ? error.message : String(error);
+function headerValues(headers, name2) {
+  if (headers === null || headers === void 0) return [];
+  if (typeof headers.get === "function") {
+    const value2 = headers.get(name2);
+    return typeof value2 === "string" ? [value2] : [];
+  }
+  let value = headers[name2] ?? headers[name2.toLowerCase()];
+  if (value === void 0) {
+    const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name2.toLowerCase());
+    if (key !== void 0) value = headers[key];
+  }
+  if (typeof value === "string") return [value];
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
-async function assertReadableRegularFile(filePath) {
-  const stat = await fs2.stat(filePath);
-  if (!stat.isFile()) throw new Error("\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
-  await fs2.access(filePath, fsConstants.R_OK);
-}
-function headerValue(headers, name2) {
-  if (headers === null || headers === void 0) return void 0;
-  if (typeof headers.get === "function") return headers.get(name2) ?? void 0;
-  const value = headers[name2] ?? headers[name2.toLowerCase()];
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : void 0;
-  return void 0;
-}
+var MAX_COOKIE_TOKENS = 3;
 function candidateTokens(headers) {
+  const assertion = headerValues(headers, "cf-access-jwt-assertion")[0];
+  if (typeof assertion === "string" && assertion.trim() !== "") return [assertion.trim()];
   const tokens = [];
-  const assertion = headerValue(headers, "cf-access-jwt-assertion");
-  if (typeof assertion === "string" && assertion.trim() !== "") tokens.push(assertion.trim());
-  const cookie = headerValue(headers, "cookie");
-  if (typeof cookie === "string") {
+  for (const cookie of headerValues(headers, "cookie")) {
     for (const part of cookie.split(";")) {
+      if (tokens.length >= MAX_COOKIE_TOKENS) return tokens;
       const eq = part.indexOf("=");
       if (eq === -1 || part.slice(0, eq).trim() !== "CF_Authorization") continue;
       const raw = part.slice(eq + 1).trim();
@@ -1707,7 +1979,7 @@ function candidateTokens(headers) {
       } catch {
         value = raw;
       }
-      if (value !== "") tokens.push(value);
+      if (value !== "" && !tokens.includes(value)) tokens.push(value);
     }
   }
   return tokens;
@@ -1727,7 +1999,7 @@ function authenticateRequest(request, { config, jwks, peers, logger }) {
       }
       if (!isIdentityAllowed(result.claims, config.allowedIdentities)) continue;
       const claims = result.claims;
-      const key = [config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp].join("|");
+      const key = JSON.stringify([config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp]);
       const peer = peers.acquire(claims, key);
       if (peer !== void 0) return peer;
     }
@@ -1744,24 +2016,52 @@ async function apply(ctx, rawConfig) {
     throw new Error("cloudflare-remote: \u4EC5\u652F\u6301 DSH webServer \u7684\u660E\u6587\u56DE\u73AF HTTP \u76D1\u542C\uFF1B\u8BF7\u79FB\u9664 DSH \u7684 --tls-cert/--tls-key\uFF0C\u7531 Cloudflare \u8FB9\u7F18\u7EC8\u6B62 TLS");
   }
   const origin = ctx.webServer.getOrigin();
+  let originHostname;
+  try {
+    originHostname = new URL(origin).hostname.toLowerCase();
+  } catch {
+    throw new Error("cloudflare-remote: webServer.getOrigin() \u8FD4\u56DE\u4E86\u65E0\u6548\u5730\u5740");
+  }
+  if (!isLoopbackHostname(originHostname)) {
+    logger?.warn?.(`cloudflare-remote: DSH \u660E\u6587 HTTP \u76D1\u542C\u5730\u5740\u4E0D\u662F\u56DE\u73AF\u5730\u5740\uFF08${origin}\uFF09\uFF1B\u5EFA\u8BAE\u4EC5\u7ED1\u5B9A 127.0.0.1 \u6216 ::1\u3002`);
+  }
   let disposed = false;
+  const probeAbort = new AbortController();
   let jwks;
   let peers;
   let tempDir;
   let supervisor;
+  let unregisterProvider;
+  let tempCleanup = Promise.resolve();
+  const removeTempDir = () => {
+    const dir = tempDir;
+    if (dir === void 0) return tempCleanup;
+    tempCleanup = tempCleanup.catch(() => void 0).then(async () => {
+      try {
+        await fs3.rm(dir, { recursive: true, force: true });
+        if (tempDir === dir) tempDir = void 0;
+      } catch (error) {
+        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
+      }
+    });
+    return tempCleanup;
+  };
   ctx.effect(() => () => {
     disposed = true;
+    probeAbort.abort();
     jwks?.stop();
     peers?.dispose();
-    if (supervisor !== void 0) return supervisor.stop();
-    if (tempDir !== void 0) {
-      return fs2.rm(tempDir, { recursive: true, force: true }).catch((error) => {
-        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
-      });
+    if (typeof unregisterProvider === "function") {
+      try {
+        unregisterProvider();
+      } catch (error) {
+        logger?.warn?.("cloudflare-remote: \u6CE8\u9500\u9274\u6743 Provider \u5931\u8D25", error);
+      }
     }
-    return void 0;
+    if (supervisor !== void 0) return supervisor.stop();
+    return removeTempDir();
   }, "cloudflare-remote: lifecycle");
-  const probe = await probeTrustedHost(origin, config.publicHostname);
+  const probe = await probeTrustedHost(origin, config.publicHostname, { signal: probeAbort.signal });
   if (disposed) return;
   if (probe.verdict === "untrusted") {
     throw new Error(
@@ -1769,13 +2069,21 @@ async function apply(ctx, rawConfig) {
     );
   }
   if (probe.verdict === "unknown") {
+    if (probe.status >= 200 && probe.status < 400) {
+      throw new Error(
+        `cloudflare-remote: \u63A2\u6D4B\u53EF\u4FE1\u4E3B\u673A\u540D ${config.publicHostname} \u65F6 DSH \u8FD4\u56DE\u4E86\u610F\u5916\u7684 HTTP ${probe.status}\uFF08\u5E94\u8FD4\u56DE\u672A\u8BA4\u8BC1\u7684 401 \u6216\u62D2\u7EDD\u7684 403\uFF09\u3002\u4E3A\u907F\u514D Host \u6821\u9A8C\u672A\u751F\u6548\u65F6\u66B4\u9732\u96A7\u9053\uFF0C\u5DF2\u62D2\u7EDD\u542F\u7528\u3002`
+      );
+    }
     logger?.warn?.(
       `cloudflare-remote: \u672A\u80FD\u786E\u8BA4 DSH \u662F\u5426\u63A5\u53D7\u4E3B\u673A\u540D ${config.publicHostname}\uFF08\u63A2\u6D4B\u72B6\u6001 ${probe.status}\uFF09\uFF1B\u7EE7\u7EED\u542F\u7528\uFF0C\u8FDC\u7A0B\u8FD4\u56DE 403 \u65F6\u8BF7\u68C0\u67E5 trustedHosts\u3002`
     );
   }
   jwks = new JwksCache({ issuer: config.issuer, logger });
-  await jwks.refresh();
+  const refreshed = await jwks.refresh();
   if (disposed) return;
+  if (!refreshed) {
+    logger?.warn?.("cloudflare-remote: \u9996\u6B21\u62C9\u53D6 JWKS \u5931\u8D25\uFF1B\u6240\u6709\u8FDC\u7A0B\u8BF7\u6C42\u5C06\u88AB\u62D2\u7EDD\uFF0C\u76F4\u5230\u91CD\u8BD5\u6210\u529F");
+  }
   let token;
   if (config.tunnelMode === "token") {
     let credentialToken = "";
@@ -1790,7 +2098,11 @@ async function apply(ctx, rawConfig) {
       token = credentialToken;
     } else if (config.tunnelTokenFile !== "") {
       try {
-        token = (await fs2.readFile(config.tunnelTokenFile, "utf8")).trim();
+        token = (await readTunnelTokenFile(config.tunnelTokenFile, {
+          onInsecurePermissions: (mode) => logger?.warn?.(
+            `cloudflare-remote: tunnelTokenFile \u6743\u9650\u8FC7\u5BBD\uFF08${(mode & 511).toString(8).padStart(3, "0")}\uFF09\uFF0C\u5EFA\u8BAE chmod 600`
+          )
+        })).trim();
       } catch (error) {
         throw new Error(`cloudflare-remote: \u65E0\u6CD5\u8BFB\u53D6 tunnelTokenFile\uFF08${config.tunnelTokenFile}\uFF09`, { cause: error });
       }
@@ -1816,32 +2128,21 @@ async function apply(ctx, rawConfig) {
     );
   }
   if (disposed) return;
-  peers = new PeerStore({
-    createPeer: () => ctx.connection.createPeer({ principal: { kind: "owner" }, interactions: "answer" }),
-    clockSkewMs: config.clockSkewSeconds * 1e3,
-    logger
-  });
-  ctx.connection.authentication.register({
-    authenticate: (request) => authenticateRequest(request, { config, jwks, peers, logger })
-  });
-  ctx.on("webserver/upgrade", (request, socket, head, peer, next) => {
-    if (peer !== void 0 && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket);
-    return next();
-  });
   let configPath;
   try {
-    tempDir = await fs2.mkdtemp(join2(tmpdir(), "dsh-cloudflare-remote-"));
+    tempDir = await fs3.mkdtemp(join2(tmpdir(), "dsh-cloudflare-remote-"));
     if (disposed) {
-      await fs2.rm(tempDir, { recursive: true, force: true }).catch((error) => {
-        logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
-      });
+      await removeTempDir();
       return;
     }
-    await fs2.chmod(tempDir, 448);
-    if (disposed) return;
+    await fs3.chmod(tempDir, 448);
+    if (disposed) {
+      await removeTempDir();
+      return;
+    }
     if (config.tunnelMode === "local") {
       configPath = join2(tempDir, "config.yml");
-      await fs2.writeFile(
+      await fs3.writeFile(
         configPath,
         buildIngressConfig({
           tunnelId: config.tunnelId,
@@ -1851,9 +2152,24 @@ async function apply(ctx, rawConfig) {
         }),
         { mode: 384 }
       );
-      await fs2.chmod(configPath, 384);
-      if (disposed) return;
+      await fs3.chmod(configPath, 384);
+      if (disposed) {
+        await removeTempDir();
+        return;
+      }
     }
+    peers = new PeerStore({
+      createPeer: () => ctx.connection.createPeer({ principal: { kind: "owner" }, interactions: "answer" }),
+      clockSkewMs: config.clockSkewSeconds * 1e3,
+      logger
+    });
+    unregisterProvider = ctx.connection.authentication.register({
+      authenticate: (request) => authenticateRequest(request, { config, jwks, peers, logger })
+    });
+    ctx.on("webserver/upgrade", (request, socket, head, peer, next) => {
+      if (peer !== void 0 && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket);
+      return next();
+    });
     supervisor = new CloudflaredSupervisor({
       subprocess: ctx.subprocess,
       logger,
@@ -1864,11 +2180,9 @@ async function apply(ctx, rawConfig) {
     });
     supervisor.start();
   } catch (error) {
+    await removeTempDir();
     if (disposed) return;
-    await fs2.rm(tempDir, { recursive: true, force: true }).catch((cleanupError) => {
-      logger?.warn?.("cloudflare-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", cleanupError);
-    });
-    throw new Error(`cloudflare-remote: \u65E0\u6CD5\u51C6\u5907 cloudflared \u4E34\u65F6\u914D\u7F6E\uFF08${errorMessage3(error)}\uFF09`);
+    throw new Error(`cloudflare-remote: \u65E0\u6CD5\u51C6\u5907 cloudflared \u4E34\u65F6\u914D\u7F6E\uFF08${errorMessage(error)}\uFF09`, { cause: error });
   }
   logger?.info?.(`cloudflare-remote: \u5DF2\u542F\u7528\uFF08\u4E3B\u673A\u540D ${config.publicHostname}\uFF0C\u96A7\u9053\u6A21\u5F0F ${config.tunnelMode}\uFF09`);
 }

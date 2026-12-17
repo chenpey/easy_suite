@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -45,7 +46,7 @@ test('invocation keeps the tunnel token out of argv', () => {
   assert.throws(() => buildInvocation({ mode: 'x', executable: '/bin/cloudflared' }), /tunnelMode/)
 })
 
-test('child env pins info logging and tombstones every ambient TUNNEL_* knob', () => {
+test('child env pins info logging and tombstones every ambient TUNNEL_* and CLOUDFLARE_* knob', () => {
   const ambient = {
     PATH: '/usr/bin',
     TUNNEL_LOGLEVEL: 'debug',
@@ -54,12 +55,14 @@ test('child env pins info logging and tombstones every ambient TUNNEL_* knob', (
     TUNNEL_METRICS: '127.0.0.1:9999',
     TUNNEL_TOKEN: 'ambient-token',
     TUNNEL_CRED_FILE: '/tmp/creds',
+    tunnel_token: 'lowercase-token',
+    CLOUDFLARE_API_TOKEN: 'ambient-api-token',
+    cloudflare_account_id: 'ambient-account',
   }
   const env = buildChildEnv(ambient, { token: 'configured-token' })
   assert.equal(env.TUNNEL_LOGLEVEL, 'info')
   assert.equal(env.TUNNEL_TOKEN, 'configured-token')
-  assert.equal(env.TUNNEL_LOGLEVEL, 'info')
-  for (const key of ['TUNNEL_LOGFILE', 'TUNNEL_LOGDIRECTORY', 'TUNNEL_METRICS', 'TUNNEL_CRED_FILE']) {
+  for (const key of ['TUNNEL_LOGFILE', 'TUNNEL_LOGDIRECTORY', 'TUNNEL_METRICS', 'TUNNEL_CRED_FILE', 'tunnel_token', 'CLOUDFLARE_API_TOKEN', 'cloudflare_account_id']) {
     assert.equal(Object.hasOwn(env, key), true)
     assert.equal(env[key], undefined)
   }
@@ -68,9 +71,7 @@ test('child env pins info logging and tombstones every ambient TUNNEL_* knob', (
   assert.equal(buildChildEnv(ambient).TUNNEL_LOGLEVEL, 'info')
 })
 
-function fakeHandle({ onTerminate, waitResult = true } = {}) {
-  const stdout = new PassThrough()
-  const stderr = new PassThrough()
+function fakeHandle({ onTerminate, onKill, waitResult = true, stdout = new PassThrough(), stderr = new PassThrough() } = {}) {
   let resolveDone
   const done = new Promise((resolve) => { resolveDone = resolve })
   const handle = {
@@ -79,7 +80,8 @@ function fakeHandle({ onTerminate, waitResult = true } = {}) {
     done,
     exit(outcome = { exitCode: 1, signal: null }) { resolveDone(outcome) },
     terminate() { if (onTerminate !== undefined) onTerminate() },
-    async waitForExit() { return waitResult },
+    kill(signal) { if (onKill !== undefined) onKill(signal) },
+    async waitForExit() { return typeof waitResult === 'function' ? waitResult() : waitResult },
   }
   return handle
 }
@@ -189,11 +191,81 @@ test('supervisor restarts after an unexpected exit with backoff', async () => {
   supervisor.start()
   await waitFor(() => spawned.length === 1)
   handle.exit({ exitCode: 1, signal: null })
-  await new Promise((resolve) => setTimeout(resolve, 1100))
+  await waitFor(() => spawned.length === 2, 3000)
   assert.equal(spawned.length, 2)
   assert.equal(logger.text().includes('cloudflared 退出'), true)
   await supervisor.stop()
   await rm(tempDir, { recursive: true, force: true })
+})
+
+test('supervisor start is reentrant-safe and concurrent stops share one termination', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'dsh-cf-test-'))
+  const spawned = []
+  let handle
+  let terminations = 0
+  const logger = fakeLogger()
+  let releaseExit
+  const supervisor = new CloudflaredSupervisor({
+    subprocess: fakeSubprocess({
+      spawnImpl() {
+        spawned.push(1)
+        handle = fakeHandle({
+          onTerminate() {
+            terminations += 1
+            releaseExit?.()
+          },
+        })
+        return handle
+      },
+    }),
+    logger,
+    config: tokenConfig(),
+    token: 'configured-token',
+    tempDir,
+  })
+  supervisor.start()
+  supervisor.start()
+  await waitFor(() => spawned.length === 1)
+  assert.equal(spawned.length, 1)
+  const first = supervisor.stop()
+  const second = supervisor.stop()
+  assert.equal(first, second)
+  assert.equal(terminations, 1)
+  await first
+  await assert.rejects(access(tempDir))
+})
+
+test('the output ring stops decoding chunks after a connection is observed', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'dsh-cf-test-'))
+  const stdout = new EventEmitter()
+  const stderr = new EventEmitter()
+  const spawned = []
+  const logger = fakeLogger()
+  const supervisor = new CloudflaredSupervisor({
+    subprocess: fakeSubprocess({
+      spawnImpl() {
+        const handle = fakeHandle({ stdout, stderr })
+        spawned.push(handle)
+        return handle
+      },
+    }),
+    logger,
+    config: tokenConfig(),
+    token: 'test-token',
+    tempDir,
+  })
+  supervisor.start()
+  try {
+    await waitFor(() => spawned.length === 1)
+    stderr.emit('data', Buffer.from('Registered tunnel connection\n'))
+    await waitFor(() => logger.lines.some(([, message]) => message.includes('已连接 Cloudflare 边缘')))
+    assert.doesNotThrow(() => {
+      stderr.emit('data', { toString() { throw new Error('chunk decoded after connected') } })
+    })
+  } finally {
+    await supervisor.stop()
+    await rm(tempDir, { recursive: true, force: true })
+  }
 })
 
 test('a child that refuses to exit is reported and its state directory is kept', async () => {
@@ -220,4 +292,65 @@ test('a child that refuses to exit is reported and its state directory is kept',
   assert.equal(logger.text().includes('未在期限内退出'), true)
   await access(tempDir)
   await rm(tempDir, { recursive: true, force: true })
+})
+
+test('a child that exits after SIGKILL still has its state directory removed', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'dsh-cf-test-'))
+  const logger = fakeLogger()
+  let killed = false
+  let signals = []
+  let spawned = 0
+  const supervisor = new CloudflaredSupervisor({
+    subprocess: fakeSubprocess({
+      spawnImpl() {
+        spawned += 1
+        return fakeHandle({
+          waitResult: () => killed,
+          onKill(signal) { signals.push(signal); killed = true },
+        })
+      },
+    }),
+    logger,
+    config: tokenConfig(),
+    token: 'configured-token',
+    tempDir,
+  })
+  supervisor.start()
+  await waitFor(() => spawned === 1)
+  await supervisor.stop()
+  assert.deepEqual(signals, ['SIGKILL'])
+  await assert.rejects(access(tempDir))
+  assert.equal(logger.text().includes('未在期限内退出'), false)
+})
+
+test('a child that already exited with ESRCH on SIGKILL still cleans its state directory', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'dsh-cf-test-'))
+  const logger = fakeLogger()
+  let exited = false
+  let spawned = 0
+  const supervisor = new CloudflaredSupervisor({
+    subprocess: fakeSubprocess({
+      spawnImpl() {
+        spawned += 1
+        return fakeHandle({
+          waitResult: () => exited,
+          onKill() {
+            exited = true
+            const error = new Error('kill ESRCH')
+            error.code = 'ESRCH'
+            throw error
+          },
+        })
+      },
+    }),
+    logger,
+    config: tokenConfig(),
+    token: 'configured-token',
+    tempDir,
+  })
+  supervisor.start()
+  await waitFor(() => spawned === 1)
+  await supervisor.stop()
+  await assert.rejects(access(tempDir))
+  assert.equal(logger.text().includes('未在期限内退出'), false)
 })

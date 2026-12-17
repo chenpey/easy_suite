@@ -18,6 +18,7 @@ export class PeerStore {
   #now
   #byKey = new Map()
   #owned = new Map()
+  #disposed = false
 
   /**
    * @param options - peer factory (typically `ctx.connection.createPeer`), cap and clock.
@@ -49,6 +50,7 @@ export class PeerStore {
    * @param key - stable login key derived from the verified claims.
    */
   acquire(claims, key) {
+    if (this.#disposed) return undefined
     if (typeof claims?.exp !== 'number' || !Number.isFinite(claims.exp)) return undefined
     const nowMs = this.#now()
     const expMs = claims.exp * 1000 + this.#clockSkewMs
@@ -75,6 +77,17 @@ export class PeerStore {
       this.#logger?.warn?.('cloudflare-remote: 创建 DSH Peer 失败', error)
       return undefined
     }
+    if (peer?.signal?.aborted) {
+      try {
+        const pending = peer.dispose()
+        Promise.resolve(pending).catch((error) => {
+          this.#logger?.warn?.('cloudflare-remote: 释放 DSH Peer 失败', error)
+        })
+      } catch (error) {
+        this.#logger?.warn?.('cloudflare-remote: 释放 DSH Peer 失败', error)
+      }
+      return undefined
+    }
     const entry = { key, peer, expMs, sockets: new Set(), timer: undefined, removed: false }
     this.#byKey.set(key, entry)
     this.#owned.set(peer.id, entry)
@@ -82,6 +95,7 @@ export class PeerStore {
       if (!entry.removed) this.#release(entry, false)
     }, { once: true })
     this.#arm(entry)
+    if (entry.removed) return undefined
     return peer
   }
 
@@ -89,11 +103,13 @@ export class PeerStore {
    * Remember an admitted upgrade socket so it can be destroyed with its login.
    * @param peerId - admitted Peer id.
    * @param socket - upgraded transport.
-   * @returns whether the Peer belongs to this store.
+   * @returns whether an owned Peer now tracks the live socket.
    */
   attachSocket(peerId, socket) {
+    if (this.#disposed) return false
     const entry = this.#owned.get(peerId)
     if (entry === undefined) return false
+    if (socket.destroyed) return false
     entry.sockets.add(socket)
     socket.once('close', () => {
       entry.sockets.delete(socket)
@@ -103,6 +119,7 @@ export class PeerStore {
 
   /** Release every cached Peer, socket and timer. */
   dispose() {
+    this.#disposed = true
     for (const entry of [...this.#owned.values()]) this.#release(entry, true)
     this.#byKey.clear()
     this.#owned.clear()
@@ -121,6 +138,7 @@ export class PeerStore {
       if (this.#now() >= entry.expMs) this.#release(entry, true)
       else this.#arm(entry)
     }, Math.min(delay, MAX_TIMER_MS))
+    entry.timer.unref?.()
   }
 
   #release(entry, disposePeer) {

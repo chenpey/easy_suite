@@ -118,6 +118,52 @@ test('dispose releases every Peer and destroys tracked sockets', () => {
   assert.equal(socketB.destroyed, true)
 })
 
+test('an already destroyed socket is not retained for a later release', () => {
+  const { createPeer } = makeFactory()
+  const store = new PeerStore({ createPeer })
+  const peer = store.acquire({ exp: nowSeconds() + 3600 }, 'login-1')
+  const socket = makeSocket()
+  socket.destroyed = true
+  let destroys = 0
+  socket.destroy = () => { destroys += 1 }
+  const attached = store.attachSocket(peer.id, socket)
+  store.dispose()
+  assert.equal(attached, false)
+  assert.equal(destroys, 0)
+})
+
+test('a disposed store refuses new peers and socket attachment', () => {
+  const { createPeer, states } = makeFactory()
+  const store = new PeerStore({ createPeer })
+  const peer = store.acquire({ exp: nowSeconds() + 3600 }, 'before-dispose')
+  store.dispose()
+  assert.equal(store.acquire({ exp: nowSeconds() + 3600 }, 'after-dispose'), undefined)
+  assert.equal(store.attachSocket(peer.id, makeSocket()), false)
+  assert.equal(states.length, 1)
+})
+
+test('a Peer that is already aborted after creation is disposed and refused', () => {
+  let created = 0
+  const store = new PeerStore({
+    createPeer: () => {
+      created += 1
+      const controller = new AbortController()
+      controller.abort()
+      return {
+        id: 'aborted-peer',
+        signal: controller.signal,
+        dispose() {
+          this.disposed = (this.disposed ?? 0) + 1
+          return Promise.resolve()
+        },
+      }
+    },
+  })
+  assert.equal(store.acquire({ exp: nowSeconds() + 3600 }, 'aborted'), undefined)
+  assert.equal(created, 1)
+  assert.equal(store.size, 0)
+})
+
 test('missing or invalid exp is never admitted', () => {
   const { createPeer, states } = makeFactory()
   const store = new PeerStore({ createPeer })
