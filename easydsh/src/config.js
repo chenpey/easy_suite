@@ -7,6 +7,9 @@ import { isAbsolute, join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { isAllowedIdentityEntry, normalizeIssuer } from './access-jwt.js'
 
+/** DSH Credentials key used by the settings page and the Host plugin for the Tunnel token. */
+export const TUNNEL_TOKEN_REF = 'CLOUDFLARE_TUNNEL_TOKEN'
+
 export const Config = z.object({
   enabled: z.boolean().default(false)
     .description('是否启用 Cloudflare Access 远程访问；默认关闭，关闭时不注册任何东西也不启动 cloudflared。'),
@@ -19,9 +22,9 @@ export const Config = z.object({
   allowedIdentities: z.array(String).default([])
     .description('允许的身份：完整邮箱、@域名，或 sub:<subject>（用户 token）；至少一项。Access service token 不支持。'),
   tunnelMode: z.union(['token', 'local']).default('token')
-    .description('token：控制台创建的 Tunnel + token 文件；local：插件生成 ingress 配置并指向 DSH 实际监听地址。'),
+    .description('token：控制台创建的 Tunnel + Tunnel Token；local：插件生成 ingress 配置并指向 DSH 实际监听地址。'),
   tunnelTokenFile: z.string().default('')
-    .description('token 模式必填：保存 Tunnel token 的文件路径（建议绝对路径，权限 0600）。'),
+    .description('可选（旧方式）：保存 Tunnel token 的文件路径（绝对路径，权限 0600）；一般请改用设置页保存的 Tunnel Token。'),
   tunnelId: z.string().default('')
     .description('local 模式必填：cloudflared Tunnel 的 UUID 或名称。'),
   credentialsFile: z.string().default('')
@@ -30,6 +33,8 @@ export const Config = z.object({
     .description('cloudflared 可执行文件路径；留空则从 PATH 查找。macOS 桌面启动建议填绝对路径。'),
   clockSkewSeconds: z.number().default(30)
     .description('JWT 的 exp / nbf / iat 允许的时钟偏差（0–120 秒）。'),
+  credentialRevision: z.string().default('')
+    .description('内部字段：设置页保存/清除 Tunnel Token 时更新以触发插件重载；请勿手改。'),
 })
 
 const MAX_TIMER_SAFE_SECONDS = 120
@@ -142,7 +147,8 @@ export function normalizeConfig(raw) {
   let tunnelId = ''
   let credentialsFile = ''
   if (tunnelMode === 'token') {
-    tunnelTokenFile = requireAbsolutePath(config.tunnelTokenFile, 'tunnelTokenFile')
+    const rawTokenFile = typeof config.tunnelTokenFile === 'string' ? config.tunnelTokenFile.trim() : ''
+    tunnelTokenFile = rawTokenFile === '' ? '' : requireAbsolutePath(rawTokenFile, 'tunnelTokenFile')
   } else {
     const rawId = typeof config.tunnelId === 'string' ? config.tunnelId.trim() : ''
     if (!TUNNEL_ID.test(rawId)) {

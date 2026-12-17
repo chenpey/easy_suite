@@ -1,3 +1,5 @@
 - insert:
     - id: cloudflare-remote
       name: dsh-cloudflare-remote
+    - id: cloudflare-remote-admin
+      name: dsh-cloudflare-remote/admin

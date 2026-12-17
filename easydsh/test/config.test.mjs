@@ -59,9 +59,9 @@ test('normalization of a token-mode config', () => {
   assert.equal(normalized.clockSkewSeconds, 30)
 })
 
-test('token mode requires an absolute token file path and expands ~', () => {
+test('token mode accepts a credential-backed token and an optional absolute token file path', () => {
   assert.throws(() => normalizeConfig(base({ tunnelTokenFile: 'relative.token' })), /tunnelTokenFile/)
-  assert.throws(() => normalizeConfig(base({ tunnelTokenFile: '' })), /tunnelTokenFile/)
+  assert.equal(normalizeConfig(base({ tunnelTokenFile: '' })).tunnelTokenFile, '')
   assert.equal(normalizeConfig(base({ tunnelTokenFile: '~/.cloudflared/token' })).tunnelTokenFile, join(homedir(), '.cloudflared/token'))
 })
 

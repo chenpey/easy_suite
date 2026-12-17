@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Cloudflare remote access",
-    "description": "Expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access. Verifies the Access JWT as a DSH owner session and manages a local cloudflared process. Configuration lives in the profile's cordis.patch.yml; every identity allowed by Access has full owner access. See the plugin README for the complete setup guide."
+    "description": "Expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access. Configure Access settings, the Tunnel token, and trustedHosts in one Plugins settings page, while the plugin manages cloudflared and verifies the Access JWT as a DSH owner session. Every identity allowed by Access has full owner access. See the plugin README for the complete setup guide."
   }
 }

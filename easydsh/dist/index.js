@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.1.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-cloudflare-remote 0.2.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
 import { constants as fsConstants, promises as fs2 } from "node:fs";
@@ -1356,18 +1356,20 @@ defineMethod("transform", [
 ], ({ inner }, isInner) => inner.toString(isInner));
 
 // src/config.js
+var TUNNEL_TOKEN_REF = "CLOUDFLARE_TUNNEL_TOKEN";
 var Config = Schema.object({
   enabled: Schema.boolean().default(false).description("\u662F\u5426\u542F\u7528 Cloudflare Access \u8FDC\u7A0B\u8BBF\u95EE\uFF1B\u9ED8\u8BA4\u5173\u95ED\uFF0C\u5173\u95ED\u65F6\u4E0D\u6CE8\u518C\u4EFB\u4F55\u4E1C\u897F\u4E5F\u4E0D\u542F\u52A8 cloudflared\u3002"),
   publicHostname: Schema.string().default("").description("\u516C\u7F51\u4E3B\u673A\u540D\uFF08\u88F8\u4E3B\u673A\u540D\uFF0C\u5982 dsh.example.com\uFF1B\u4E0D\u542B\u534F\u8BAE\u3001\u7AEF\u53E3\u3001\u8DEF\u5F84\uFF09\u3002"),
   teamDomain: Schema.string().default("").description("Cloudflare Zero Trust \u56E2\u961F\u57DF\uFF0C\u5982 https://your-team.cloudflareaccess.com\uFF08\u53EF\u7701 https://\uFF09\u3002"),
   audience: Schema.string().default("").description("Access \u5E94\u7528\u7684 Application Audience (AUD) Tag\u3002"),
   allowedIdentities: Schema.array(String).default([]).description("\u5141\u8BB8\u7684\u8EAB\u4EFD\uFF1A\u5B8C\u6574\u90AE\u7BB1\u3001@\u57DF\u540D\uFF0C\u6216 sub:<subject>\uFF08\u7528\u6237 token\uFF09\uFF1B\u81F3\u5C11\u4E00\u9879\u3002Access service token \u4E0D\u652F\u6301\u3002"),
-  tunnelMode: Schema.union(["token", "local"]).default("token").description("token\uFF1A\u63A7\u5236\u53F0\u521B\u5EFA\u7684 Tunnel + token \u6587\u4EF6\uFF1Blocal\uFF1A\u63D2\u4EF6\u751F\u6210 ingress \u914D\u7F6E\u5E76\u6307\u5411 DSH \u5B9E\u9645\u76D1\u542C\u5730\u5740\u3002"),
-  tunnelTokenFile: Schema.string().default("").description("token \u6A21\u5F0F\u5FC5\u586B\uFF1A\u4FDD\u5B58 Tunnel token \u7684\u6587\u4EF6\u8DEF\u5F84\uFF08\u5EFA\u8BAE\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u6743\u9650 0600\uFF09\u3002"),
+  tunnelMode: Schema.union(["token", "local"]).default("token").description("token\uFF1A\u63A7\u5236\u53F0\u521B\u5EFA\u7684 Tunnel + Tunnel Token\uFF1Blocal\uFF1A\u63D2\u4EF6\u751F\u6210 ingress \u914D\u7F6E\u5E76\u6307\u5411 DSH \u5B9E\u9645\u76D1\u542C\u5730\u5740\u3002"),
+  tunnelTokenFile: Schema.string().default("").description("\u53EF\u9009\uFF08\u65E7\u65B9\u5F0F\uFF09\uFF1A\u4FDD\u5B58 Tunnel token \u7684\u6587\u4EF6\u8DEF\u5F84\uFF08\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u6743\u9650 0600\uFF09\uFF1B\u4E00\u822C\u8BF7\u6539\u7528\u8BBE\u7F6E\u9875\u4FDD\u5B58\u7684 Tunnel Token\u3002"),
   tunnelId: Schema.string().default("").description("local \u6A21\u5F0F\u5FC5\u586B\uFF1Acloudflared Tunnel \u7684 UUID \u6216\u540D\u79F0\u3002"),
   credentialsFile: Schema.string().default("").description("local \u6A21\u5F0F\uFF1Acloudflared credentials JSON \u8DEF\u5F84\uFF1B\u7559\u7A7A\u4EC5\u5F53 tunnelId \u662F UUID \u65F6\u9ED8\u8BA4 ~/.cloudflared/<UUID>.json\u3002"),
   cloudflaredPath: Schema.string().default("").description("cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\uFF1B\u7559\u7A7A\u5219\u4ECE PATH \u67E5\u627E\u3002macOS \u684C\u9762\u542F\u52A8\u5EFA\u8BAE\u586B\u7EDD\u5BF9\u8DEF\u5F84\u3002"),
-  clockSkewSeconds: Schema.number().default(30).description("JWT \u7684 exp / nbf / iat \u5141\u8BB8\u7684\u65F6\u949F\u504F\u5DEE\uFF080\u2013120 \u79D2\uFF09\u3002")
+  clockSkewSeconds: Schema.number().default(30).description("JWT \u7684 exp / nbf / iat \u5141\u8BB8\u7684\u65F6\u949F\u504F\u5DEE\uFF080\u2013120 \u79D2\uFF09\u3002"),
+  credentialRevision: Schema.string().default("").description("\u5185\u90E8\u5B57\u6BB5\uFF1A\u8BBE\u7F6E\u9875\u4FDD\u5B58/\u6E05\u9664 Tunnel Token \u65F6\u66F4\u65B0\u4EE5\u89E6\u53D1\u63D2\u4EF6\u91CD\u8F7D\uFF1B\u8BF7\u52FF\u624B\u6539\u3002")
 });
 var MAX_TIMER_SAFE_SECONDS = 120;
 var TUNNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -1456,7 +1458,8 @@ function normalizeConfig(raw) {
   let tunnelId = "";
   let credentialsFile = "";
   if (tunnelMode === "token") {
-    tunnelTokenFile = requireAbsolutePath(config.tunnelTokenFile, "tunnelTokenFile");
+    const rawTokenFile = typeof config.tunnelTokenFile === "string" ? config.tunnelTokenFile.trim() : "";
+    tunnelTokenFile = rawTokenFile === "" ? "" : requireAbsolutePath(rawTokenFile, "tunnelTokenFile");
   } else {
     const rawId = typeof config.tunnelId === "string" ? config.tunnelId.trim() : "";
     if (!TUNNEL_ID.test(rawId)) {
@@ -1670,7 +1673,7 @@ async function probeTrustedHost(origin, hostname, { timeoutMs = 2e3, retries = 5
 
 // src/index.js
 var name = "cloudflare-remote";
-var inject = ["connection", "connection.authentication", "webServer", "subprocess"];
+var inject = ["connection", "connection.authentication", "webServer", "subprocess", "credentials"];
 function errorMessage3(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -1775,13 +1778,27 @@ async function apply(ctx, rawConfig) {
   if (disposed) return;
   let token;
   if (config.tunnelMode === "token") {
+    let credentialToken = "";
     try {
-      token = (await fs2.readFile(config.tunnelTokenFile, "utf8")).trim();
+      const hit = await ctx.credentials.resolve(TUNNEL_TOKEN_REF);
+      credentialToken = typeof hit?.value === "string" ? hit.value.trim() : "";
     } catch (error) {
-      throw new Error(`cloudflare-remote: \u65E0\u6CD5\u8BFB\u53D6 tunnelTokenFile\uFF08${config.tunnelTokenFile}\uFF09`, { cause: error });
+      throw new Error("cloudflare-remote: \u8BFB\u53D6 Tunnel Token \u5931\u8D25\uFF08DSH Credentials\uFF09", { cause: error });
     }
     if (disposed) return;
-    if (token === "") throw new Error("cloudflare-remote: tunnelTokenFile \u5185\u5BB9\u4E3A\u7A7A");
+    if (credentialToken !== "") {
+      token = credentialToken;
+    } else if (config.tunnelTokenFile !== "") {
+      try {
+        token = (await fs2.readFile(config.tunnelTokenFile, "utf8")).trim();
+      } catch (error) {
+        throw new Error(`cloudflare-remote: \u65E0\u6CD5\u8BFB\u53D6 tunnelTokenFile\uFF08${config.tunnelTokenFile}\uFF09`, { cause: error });
+      }
+      if (disposed) return;
+      if (token === "") throw new Error("cloudflare-remote: tunnelTokenFile \u5185\u5BB9\u4E3A\u7A7A");
+    } else {
+      throw new Error("cloudflare-remote: \u672A\u914D\u7F6E Tunnel Token\u3002\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\uFF08DSH Credentials\uFF09\uFF0C\u6216\u8BBE\u7F6E tunnelTokenFile\u3002");
+    }
   } else {
     try {
       await assertReadableRegularFile(config.credentialsFile);

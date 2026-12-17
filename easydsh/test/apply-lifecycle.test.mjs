@@ -18,6 +18,7 @@ test('apply registers its lifecycle cleanup before the first await and survives 
   const ctx = {
     logger: { info() {}, warn() {} },
     webServer: { protocol: 'http:', getOrigin: () => origin },
+    credentials: { async resolve() { return undefined } },
     effect(callback) {
       const dispose = callback()
       disposers.push(dispose)
@@ -43,7 +44,7 @@ test('apply registers its lifecycle cleanup before the first await and survives 
       clockSkewSeconds: 30,
     })
     assert.equal(disposers.length, 1, 'lifecycle cleanup must exist before the first await')
-    await assert.rejects(pending, /tunnelTokenFile/)
+    await assert.rejects(pending, /tunnelTokenFile|未配置 Tunnel Token/)
     await disposers[0]()
   } finally {
     globalThis.fetch = originalFetch

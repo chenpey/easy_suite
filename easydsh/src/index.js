@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
 import { CloudflaredSupervisor, buildIngressConfig } from './cloudflared.js'
-import { Config, normalizeConfig } from './config.js'
+import { Config, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
 import { PeerStore } from './peers.js'
 import { probeTrustedHost } from './trust-probe.js'
 
@@ -17,7 +17,7 @@ export { Config }
 export const name = 'cloudflare-remote'
 
 /** Services that must be ready before this plugin activates. */
-export const inject = ['connection', 'connection.authentication', 'webServer', 'subprocess']
+export const inject = ['connection', 'connection.authentication', 'webServer', 'subprocess', 'credentials']
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
@@ -152,13 +152,27 @@ export async function apply(ctx, rawConfig) {
 
   let token
   if (config.tunnelMode === 'token') {
+    let credentialToken = ''
     try {
-      token = (await fs.readFile(config.tunnelTokenFile, 'utf8')).trim()
+      const hit = await ctx.credentials.resolve(TUNNEL_TOKEN_REF)
+      credentialToken = typeof hit?.value === 'string' ? hit.value.trim() : ''
     } catch (error) {
-      throw new Error(`cloudflare-remote: 无法读取 tunnelTokenFile（${config.tunnelTokenFile}）`, { cause: error })
+      throw new Error('cloudflare-remote: 读取 Tunnel Token 失败（DSH Credentials）', { cause: error })
     }
     if (disposed) return
-    if (token === '') throw new Error('cloudflare-remote: tunnelTokenFile 内容为空')
+    if (credentialToken !== '') {
+      token = credentialToken
+    } else if (config.tunnelTokenFile !== '') {
+      try {
+        token = (await fs.readFile(config.tunnelTokenFile, 'utf8')).trim()
+      } catch (error) {
+        throw new Error(`cloudflare-remote: 无法读取 tunnelTokenFile（${config.tunnelTokenFile}）`, { cause: error })
+      }
+      if (disposed) return
+      if (token === '') throw new Error('cloudflare-remote: tunnelTokenFile 内容为空')
+    } else {
+      throw new Error('cloudflare-remote: 未配置 Tunnel Token。请在插件设置页填写并保存 Tunnel Token（DSH Credentials），或设置 tunnelTokenFile。')
+    }
   } else {
     try {
       await assertReadableRegularFile(config.credentialsFile)

@@ -25,8 +25,10 @@ Token Provider.
    listener's bind address, or a `trustedHosts` authority; an attached Origin
    must match it; cross-site Fetch Metadata is refused. The operator sets
    `--trusted-host` (Web profile) or `connection.trustedHosts` in the profile
-   patch (Desktop). The plugin only probes this on startup and refuses to run
-   when a credential-free probe returns 403.
+   patch (Desktop), or lets the settings page do it: saving with remote access
+   enabled appends `publicHostname` to the effective `trustedHosts` array and
+   writes the list back as a static array. The plugin still probes this on
+   startup and refuses to run when a credential-free probe returns 403.
 2. **Token provenance**: Access signs a per-application token (`aud` is the
    application's AUD tag). The plugin reads `Cf-Access-Jwt-Assertion` first and
    falls back to every `CF_Authorization` cookie (needed because a WebSocket
@@ -59,14 +61,44 @@ A token that does not pass any of these checks yields 401 (or 403 when DSH's
 source fence fails first). The plugin never falls back to an anonymous or loopback
 identity.
 
+## Settings API
+
+The optional `cloudflare-remote-admin` row registers `/cloudflare-remote/api`
+with `auth:'required'`. DSH's Host/Origin/sec-fetch-site fence and credentials
+source check run before the handler. The handler additionally requires
+`peer.principal.kind === 'owner'`; any other admitted Peer gets a JSON 403, and
+an anonymous request gets DSH's 401. The route only accepts same-origin JSON
+(415 for another content type, 413 above 64 KiB) and exposes just the
+whitelisted form fields and token presence/source, never token material or
+`tunnelTokenFile` contents.
+
+Saving is allowed only when the request did not arrive through Cloudflare:
+requests with `cf-ray`, `cf-connecting-ip` or `cf-access-jwt-assertion`, or
+whose Host equals the public hostname, are read-only (GET is allowed, POST is
+403). A main-plugin reload restarts cloudflared and would cut the current
+tunnel request. Saves validate first, then update DSH Credentials,
+`connection.trustedHosts` (if needed) and the main config in that order. If a
+later step fails, the original stored token or its absence is restored, the
+original connection raw config (including `!!js` expressions) is written back,
+and the main plugin is forced to reload the restored config. If compensation
+itself fails the API reports `partial: true` with details; the UI then re-reads
+the live state (keeping the partial error visible) so no stale token source or
+trust hint is shown.
+
 ## Secrets
 
-- **Tunnel token**: stored by the operator in a file (recommended mode 0600);
-  its path is in the profile config. The plugin reads it at activation, passes
-  it only in the child's `TUNNEL_TOKEN` environment when token mode is used,
-  and never puts it in argv, logs, or the temporary ingress config. Logging
-  only records state transitions and exit codes; raw cloudflared stdout/stderr
-  is kept in an 8 KiB in-memory ring and never forwarded to the DSH logger.
+- **Tunnel token**: the settings page stores it in DSH Credentials under the
+  ref `CLOUDFLARE_TUNNEL_TOKEN` (the same name also works as an environment
+  variable or `.env` entry; DSH reports the source as env/project-env/user-env).
+  An older deployment may keep it in `tunnelTokenFile` (mode 0600) instead. The
+  plugin reads it at activation, passes it only in the child's `TUNNEL_TOKEN`
+  environment when token mode is used, and never puts it in argv, logs, the
+  temporary ingress config, the profile patch or an API response. The settings
+  input is a password field and is never prefilled with a saved value.
+  Logging only records state transitions and exit codes; raw cloudflared
+  stdout/stderr is kept in an 8 KiB in-memory ring and never forwarded to the
+  DSH logger. The settings page can explicitly clear only the stored DSH
+  Credentials value; env/.env and the legacy file are never modified.
 - **Child environment**: every ambient `TUNNEL_*` variable is tombstoned and
   `TUNNEL_LOGLEVEL=info` is pinned, so an inherited debug loglevel, logfile,
   metrics listener or credentials variable cannot change child behavior.
@@ -75,8 +107,10 @@ identity.
   credentials JSON; the plugin only checks it is a readable file. The temporary
   ingress config references that path and is written 0600 inside a 0700
   directory removed after the child exits.
-- **No Cloudflare API token** is requested or stored. No DSH credential record
-  is written. No persistent plugin state exists.
+- **No Cloudflare API token** is requested or stored. DSH Credentials is the
+  only credential record the settings page writes (the Tunnel token); there is
+  no separate plugin state. A `credentialRevision` string is kept in the main
+  config only as an internal reload trigger and is not a secret.
 - Cloudflare edge traffic is visible at Cloudflare. Protect the Cloudflare
   account (strong MFA / hardware key, scoped API tokens, minimal dashboard
   users) and the host itself.
@@ -85,7 +119,9 @@ identity.
 
 - Disabled (`enabled:false`, the default after installation) does nothing.
 - Invalid config or a 403 trust probe fails plugin activation; no Provider and
-  no tunnel are started.
+  no tunnel are started. A settings save that reaches main-plugin activation and
+  fails after earlier writes triggers the compensating rollback described under
+  Settings API; a failed save never reports success.
 - A JWKS fetch failure leaves zero keys: all requests fail closed until a retry
   succeeds. Failed refreshes keep previously valid keys. Unknown `kid` triggers
   a throttled background refresh while the current request is refused.
@@ -107,10 +143,12 @@ identity.
 ## Deliberate limitations
 
 - **All Access users are owners.** There is no read-only role, per-user data
-  isolation, or interface-level WAF. DSH's current Principal model in this
-  composition has only `owner`. Use cloud sessions/sharing (Liveshare view)
-  when someone needs read-only access. A path blocklist is not a security
-  boundary: DSH's Remote API is RPC-shaped and changes between releases.
+  isolation, or interface-level WAF. This plugin's Provider creates only owner
+  Peers. Other authentication providers can admit other principal kinds in
+  DSH; the settings API explicitly rejects every non-owner Peer. Use cloud
+  sessions/sharing (Liveshare view) when someone needs read-only access. A path
+  blocklist is not a security boundary: DSH's Remote API is RPC-shaped and
+  changes between releases.
 - **No device-list entry.** These Peers are created by this plugin, not by the
   Token/Remote connection providers, so DSH's Devices page cannot sign them out
   individually. Revocation paths: end the Cloudflare Access session / change
@@ -127,19 +165,26 @@ identity.
   an end-to-end WireGuard/Headscale design instead.
 - **Tunnel token / credentials leakage**: any holder can run another connector
   for the tunnel and, after the user authenticates to Access, present a fake
-  origin. Keep the token in a 0600 file, rotate it if exposed, and do not commit
-  it. Tunnel tokens grant no ability to change Access policies; an account or
-  API-token compromise does.
+  origin. Keep the token in DSH Credentials (or a 0600 legacy file), rotate it
+  if exposed, and do not commit it. Tunnel tokens grant no ability to change
+  Access policies; an account or API-token compromise does.
 - **No auto-update** of cloudflared and no automatic Cloudflare resource
   creation. Install updates from official sources.
 - **Version coupling**: the plugin is built against DSH 0.3.x's documented
   extension points (`connection.authentication`, `webserver/upgrade`,
-  `webServer.getOrigin`, `subprocess`, Cordis `inject`, Config schema); the
-  Web profile has been verified on 0.3.0-rc.2 and 0.3.0-rc.3. DSH version
-  refusal is enforced by `engines.dsh` (`^0.3.0-rc.2`, which admits 0.3.x and
-  rejects 0.4.0); behaviour changes in a future DSH release require re-running
-  the test and isolated e2e suites.
+  `webServer.getOrigin`, `subprocess`, `credentials`, `configEditor`, `slots`
+  and `locale`, Cordis `inject`, Config schema); the Web profile has been
+  verified on 0.3.0-rc.2 and 0.3.0-rc.3 (the 0.2.0 settings UI was verified on
+  0.3.0-rc.3). DSH version refusal is enforced by `engines.dsh`
+  (`^0.3.0-rc.2`, which admits 0.3.x and rejects 0.4.0); behaviour changes in a
+  future DSH release require re-running the test and isolated e2e suites. The
+  Client settings page has only been verified in the HTTP Web UI, not in the
+  Electron file:///IPC carrier.
 - **Not verified live here**: real Cloudflare Access login/tunnel, whether the
   WebSocket upgrade carries the assertion header (cookie fallback exists),
   the edge idle timeout versus DSH's 2 s WebSocket Ping, Desktop profile runtime
-  and Windows. Follow README §7 to accept on your own deployment.
+  and Windows. The settings page was driven in an isolated HTTP Web profile with
+  headless Chrome and its API was exercised on real isolated DSH processes; the
+  Cloudflare-origin read-only branch was exercised by adding the `cf-ray`
+  header locally, not on a live tunnel. Follow README §7 to accept on your own
+  deployment.
