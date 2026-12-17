@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架和 Google Drive 单向备份工具。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架、Google Drive 单向备份工具以及 DSH Web UI 的 Cloudflare 远程访问插件。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -68,6 +68,16 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 详细说明见 [EasyGSync README](easygsync/README.md)。
 
+### [EasyDSH](easydsh/)
+
+DSH（DeepSeek Harness）插件，通过 Cloudflare Tunnel + Cloudflare Access 将本机 DSH Web UI 发布到固定公网域名。
+
+- **核心能力**：设置页一键配置 Cloudflare（Access 应用与 Allow 策略、Tunnel 及 ingress、DNS CNAME）、在 DSH 进程内校验 Access JWT 并签发 `owner` 会话、托管本机 `cloudflared`（`token` / `local` 模式）、凭据存入 DSH Credentials 不落盘明文配置、公网访问设置页只读保护及按身份/时钟偏差的高级选项。
+- **技术栈**：JavaScript（Node.js ≥ 22.19）、DSH 0.3.x 插件、Cloudflare Tunnel、Cloudflare Access、esbuild。
+- **安装与运行**：执行 `dsh plugin --profile web add "github:chenpey/easy_suite#easydsh-plugin&path:/easydsh"` 安装，再在 DSH **Plugins** 页面完成配置；本地开发执行 `pnpm install && pnpm build && pnpm test`。
+
+详细说明见 [EasyDSH README](easydsh/README.md)。
+
 ## 运行环境
 
 各项目命令在对应项目目录内执行：
@@ -76,6 +86,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 - **EasyMac**：macOS 13+（解压发布包后按 `首次使用.txt` 在终端完成首次授权，之后直接双击 `EasyMac.app`）
 - **EasyTest**：Python 3.12 / 3.13，推荐使用 `uv`
 - **EasyGSync**：支持直接下载预编译单文件运行，源码构建需要 Go 1.26+
+- **EasyDSH**：Node.js 22.19+、pnpm 与 DSH 0.3.x；公网访问另需本机安装 `cloudflared`
 
 ## 版本管理
 

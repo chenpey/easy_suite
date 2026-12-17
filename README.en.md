@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, and a Cloudflare remote access plugin for the DSH Web UI. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -68,6 +68,16 @@ A cross-platform (macOS / Linux / Windows) single-binary, one-way read-only Goog
 
 See [EasyGSync README](easygsync/README.md) for details.
 
+### [EasyDSH](easydsh/)
+
+A plugin for DSH (DeepSeek Harness) that publishes the local DSH Web UI on a stable public hostname through Cloudflare Tunnel + Cloudflare Access.
+
+- **Key Capabilities**: One-click Cloudflare setup from the settings page (Access application and Allow policy, Tunnel and ingress, DNS CNAME), Access JWT verification inside the DSH process issuing an `owner` session, managed local `cloudflared` (`token` / `local` modes), credentials kept in DSH Credentials instead of plaintext config, read-only settings page when accessed publicly, and advanced options for allowed identities and clock skew.
+- **Tech Stack**: JavaScript (Node.js ≥ 22.19), DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access, esbuild.
+- **Install & Run**: Install with `dsh plugin --profile web add "github:chenpey/easy_suite#easydsh-plugin&path:/easydsh"` and finish setup on the DSH **Plugins** page; for local development run `pnpm install && pnpm build && pnpm test`.
+
+See [EasyDSH README](easydsh/README.md) for details.
+
 ## Requirements
 
 Run project commands inside each project directory:
@@ -76,6 +86,7 @@ Run project commands inside each project directory:
 - **EasyMac**: macOS 13+ (unzip the release package, run the one-time authorization command from `首次使用.txt` in Terminal, then double-click `EasyMac.app` directly)
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
 - **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
+- **EasyDSH**: Node.js 22.19+, pnpm, and DSH 0.3.x; public access additionally requires `cloudflared` on the local machine
 
 ## Version Management
 

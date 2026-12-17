@@ -1,6 +1,6 @@
 # 前置准备手册
 
-使用 **一键配置** 开启 EasyDSH 远程访问前，只需准备 3 件事：Cloudflare 托管的域名、一个最小权限的自定义 API Token、以及本机 `cloudflared`。不使用 API Token 时可直接按 [README 手动配置](../README.md#手动配置可选) 操作。
+使用 **一键配置** 开启 EasyDSH 远程访问前，只需准备 3 件事：Cloudflare 托管的域名、一个最小权限的自定义 API Token、以及本机环境（DSH 0.3.x 与 `cloudflared`）。不使用 API Token 时可直接按 [README 手动配置](../README.md#手动配置可选) 操作。
 
 ## 1. 域名与 Zero Trust
 
@@ -32,7 +32,27 @@
 
 ## 3. 本机环境
 
+### DeepSeek Harness
+
 - **DeepSeek Harness 0.3.x**（Node.js ≥ 22.19）
-- **`cloudflared`**（macOS 可运行 `brew install cloudflared`；桌面启动若找不到 `PATH`，在设置页高级选项填写 `/opt/homebrew/bin/cloudflared`）
+
+### 安装 cloudflared
+
+插件本身不包含也不自动下载 `cloudflared`，只负责在启用后托管本机已安装的 `cloudflared` 进程（启动参数带 `--no-autoupdate`，因此后续升级需自行处理）。该进程主动向 Cloudflare 边缘建立出站连接，无需在路由器或防火墙开放入站端口；使用默认的 **Token** 模式时也无需执行 `cloudflared tunnel login`。
+
+| 平台 | 安装方式 |
+| :--- | :--- |
+| macOS | `brew install cloudflared`（或从 [GitHub Releases](https://github.com/cloudflare/cloudflared/releases) 下载 pkg / 二进制） |
+| Debian / Ubuntu | 按 [Cloudflare 软件源](https://pkg.cloudflare.com/) 添加后 `sudo apt-get install cloudflared`，或下载 Releases 中的 `.deb` 安装 |
+| 其他 Linux | 从 [GitHub Releases](https://github.com/cloudflare/cloudflared/releases) 下载对应架构二进制，放到 `PATH` 中（如 `/usr/local/bin/cloudflared`）并赋予可执行权限 |
+| Windows | 从 [GitHub Releases](https://github.com/cloudflare/cloudflared/releases) 下载 `cloudflared-windows-amd64.exe` 重命名为 `cloudflared.exe` 放入 `PATH`，或安装 MSI 安装包 |
+
+安装后在终端确认可用：
+
+```sh
+cloudflared --version
+```
+
+**找不到可执行文件时**：插件默认从 `PATH` 查找 `cloudflared`。macOS 桌面启动的 DSH 进程 `PATH` 通常不含 Homebrew 目录，可在设置页 **高级选项 → cloudflared 路径** 填入绝对路径（Apple Silicon 常见为 `/opt/homebrew/bin/cloudflared`，Intel 为 `/usr/local/bin/cloudflared`）；其他平台同样可填入 `cloudflared` 可执行文件的完整路径。
 
 准备就绪后，回到 [README 一键配置](../README.md#一键配置推荐) 安装插件并点击 **自动配置并启用**。
