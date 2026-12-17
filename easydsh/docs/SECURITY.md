@@ -132,11 +132,13 @@ identity.
   API-token compromise does.
 - **No auto-update** of cloudflared and no automatic Cloudflare resource
   creation. Install updates from official sources.
-- **Version coupling**: the plugin is built against DSH 0.3.0-rc.2's documented
+- **Version coupling**: the plugin is built against DSH 0.3.x's documented
   extension points (`connection.authentication`, `webserver/upgrade`,
-  `webServer.getOrigin`, `subprocess`, Cordis `inject`, Config schema). DSH
-  version refusal is enforced by `engines.dsh`; behaviour changes in a future
-  DSH require re-running the test and isolated e2e suites.
+  `webServer.getOrigin`, `subprocess`, Cordis `inject`, Config schema); the
+  Web profile has been verified on 0.3.0-rc.2 and 0.3.0-rc.3. DSH version
+  refusal is enforced by `engines.dsh` (`^0.3.0-rc.2`, which admits 0.3.x and
+  rejects 0.4.0); behaviour changes in a future DSH release require re-running
+  the test and isolated e2e suites.
 - **Not verified live here**: real Cloudflare Access login/tunnel, whether the
   WebSocket upgrade carries the assertion header (cookie fallback exists),
   the edge idle timeout versus DSH's 2 s WebSocket Ping, Desktop profile runtime

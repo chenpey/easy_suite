@@ -6,7 +6,7 @@
 - Cloudflare 边缘负责登录（邮箱验证码 / Google / GitHub 等）；登录后的请求带 Cloudflare 签名的 Access JWT。
 - 本插件在 **DSH 进程内** 校验 Access JWT，把通过校验的身份接成 DSH 的 `owner` Peer，并托管本机 `cloudflared` 进程。
 - 不注入 DSH launch token、不改写 `Host` / `Origin`、不转发原始 Cookie、不做路径 WAF。
-- 只适配 **DeepSeek Harness `0.3.0-rc.2`**（`engines.dsh: ^0.3.0-rc.2`）。
+- 适配 **DeepSeek Harness 0.3.x**（从 `0.3.0-rc.2` 起；`engines.dsh: ^0.3.0-rc.2`，已在 `0.3.0-rc.3` 复测）。
 
 > **安全提示**：通过 Cloudflare Access 的任何身份都会拿到**完整 owner 权限**（可以读写文件、执行终端命令、改设置）。本插件没有只读角色，也不提供多用户隔离。只允许你信任的账号/设备。Cloudflare 边缘能看到明文流量。详见 [docs/SECURITY.md](docs/SECURITY.md)。
 
@@ -37,7 +37,7 @@ Connection：Host / Origin / sec-fetch-site 校验
 
 | 需要 | 说明 |
 | --- | --- |
-| DSH | `0.3.0-rc.2`，推荐 Web profile：`dsh --profile web` |
+| DSH | `0.3.0-rc.2` 及以上（0.3.x；当前已在 `0.3.0-rc.3` 复测）；推荐 Web profile：`dsh --profile web` |
 | 已托管到 Cloudflare 的域名 | 用它的一个子域名，例如 `dsh.example.com`；不要用路径（`example.com/dsh`） |
 | 开通 Cloudflare Zero Trust | 控制台首次进入 Zero Trust，设置 team name，选 Free 计划并完成页面要求的支付信息（免费计划不扣费）；记下团队域 `https://<team>.cloudflareaccess.com` |
 | cloudflared | 已安装（`brew install cloudflared`，或官方安装包）；macOS 从桌面启动 DSH 时，在配置里写绝对路径，例如 `/opt/homebrew/bin/cloudflared` |
@@ -268,7 +268,7 @@ dsh --profile web --no-open --port 3080 --trusted-host dsh.example.com
 ## 10. 更新、停用与卸载
 
 - **停用**：把 `enabled: false`（或删除插件配置块）并重启 DSH；cloudflared 会停止，临时配置目录被清理。
-- **更新**：用新的 Git spec（建议固定提交）重新安装，然后重启 DSH。插件按 `engines.dsh: ^0.3.0-rc.2` 检查兼容性；跨到不兼容的 DSH minor 版本需要等插件更新。
+- **更新**：用新的 Git spec（建议固定提交）重新安装，然后重启 DSH。插件按 `engines.dsh: ^0.3.0-rc.2` 检查兼容性（覆盖 0.3.x，不含 0.4.0）；跨到不兼容的 DSH minor 版本需要等插件更新。
 - **卸载**：先停用，再从 Plugins 页面卸载，或：
   ```sh
   dsh plugin --profile web remove dsh-cloudflare-remote
@@ -307,7 +307,7 @@ DSH_E2E=1 node scripts/e2e.mjs "github:chenpey/easy_suite#easydsh-plugin&path:/e
 ## 12. 已知限制
 
 - 无图形设置页；用 `cordis.patch.yml` 配置。桌面 profile 的 `trustedHosts` 需要手工 patch。
-- 只验证了 DSH `0.3.0-rc.2` 的 Web profile（macOS）；Desktop 实跑与 Windows 未验证。
+- 已在 DSH `0.3.0-rc.2` 与 `0.3.0-rc.3` 的 Web profile（macOS）通过同一套测试与隔离 e2e；Desktop 实跑与 Windows 未验证。
 - 未在真实 Cloudflare 环境验证 Access 登录/tunnel；上线前请按 §7 验收。Cloudflare 是否在 WebSocket 升级请求上带断言头、DSH 的 2 秒 Ping 是否足以避免边缘空闲关闭，取决于真实环境实测（代码对头/cookie 都支持）。
 - 没有自动更新 cloudflared，也没有自动创建/清理 Cloudflare 资源。
 - 仅支持 DSH 明文 HTTP 监听（建议只绑定 127.0.0.1；插件不强制校验绑定地址）；`publicHostname` 只接受裸主机名（默认 443 端口）。
