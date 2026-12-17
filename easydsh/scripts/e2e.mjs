@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
+import { scrubCloudflareEnv } from './e2e-env.mjs'
 import { issuerPreloadSource, startJwksProxy } from './e2e-jwks-proxy.mjs'
 
 if (process.env.DSH_E2E !== '1') {
@@ -76,7 +77,7 @@ function runDsh(args) {
 }
 
 function dshEnv() {
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home }
+  const env = { ...scrubCloudflareEnv(process.env), ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home }
   delete env.DSH_PROFILE
   delete env.DSH_PROFILE_DIR
   return env

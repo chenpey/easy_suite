@@ -315,6 +315,9 @@ export function createCloudflareClient({
             { code: 'tunnel-config-source-mismatch' },
           )
         }
+        if (typeof found.id !== 'string' || found.id.trim() === '') {
+          throw new CloudflareApiError('Cloudflare 返回了缺失或无效的 Tunnel ID。', { code: 'invalid-response' })
+        }
         return found
       }
       if (!hasNextPage(payload, tunnels.length, page)) return undefined
@@ -548,13 +551,14 @@ export async function provisionCloudflare({
   const tunnelToken = await api.getTunnelToken(zone.accountId, tunnel.id)
   const target = `${tunnel.id}.cfargotunnel.com`
 
-  // Re-read before the writes so a record added meanwhile is still caught.
-  const records = sameNameRecords(await api.listDnsRecords(zone.zoneId, host), host)
-  assertDnsAvailable(host, records, target.toLowerCase())
-
   const currentConfig = await api.getTunnelConfiguration(zone.accountId, tunnel.id)
   const nextConfig = withPublishedApplication(currentConfig, host, service)
   await api.putTunnelConfiguration(zone.accountId, tunnel.id, nextConfig)
+
+  // Re-read immediately before the DNS write so the ingress PUT does not sit
+  // inside the final check-to-write window.
+  const records = sameNameRecords(await api.listDnsRecords(zone.zoneId, host), host)
+  assertDnsAvailable(host, records, target.toLowerCase())
 
   let createdDns = false
   let updatedDns = false

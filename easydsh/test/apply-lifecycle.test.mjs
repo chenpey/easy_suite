@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -355,5 +356,147 @@ test('unload during the local config write still removes the temporary directory
     globalThis.fetch = originalFetch
     await new Promise((resolve) => server.close(resolve))
     await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('upgrade destroys the socket of an already aborted peer without calling next while active owned upgrades still attach', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(401)
+    res.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'kid-1', alg: 'RS256', use: 'sig' }
+  let upgradeHandler
+  let authenticate
+  let peerSequence = 0
+  const peerControllers = []
+  const disposers = []
+  const ctx = {
+    logger: { info() {}, warn() {} },
+    webServer: { protocol: 'http:', getOrigin: () => origin },
+    credentials: { async resolve() { return { value: 'tunnel-token' } } },
+    effect(callback) {
+      disposers.push(callback())
+      return () => Promise.resolve()
+    },
+    subprocess: {
+      async resolveExecutable() { return '/fake/cloudflared' },
+      spawn() {
+        return {
+          stdout: null,
+          stderr: null,
+          done: new Promise(() => {}),
+          terminate() {},
+          async waitForExit() { return true },
+        }
+      },
+    },
+    connection: {
+      authentication: {
+        register(provider) {
+          authenticate = provider.authenticate
+          return () => {}
+        },
+      },
+      createPeer() {
+        peerSequence += 1
+        const controller = new AbortController()
+        peerControllers.push(controller)
+        return {
+          id: `peer-${peerSequence}`,
+          signal: controller.signal,
+          dispose() {
+            controller.abort()
+            return Promise.resolve()
+          },
+        }
+      },
+    },
+    on(event, handler) {
+      if (event === 'webserver/upgrade') upgradeHandler = handler
+    },
+  }
+  const makeSocket = () => {
+    const socket = new EventEmitter()
+    socket.destroyed = false
+    socket.destroyCount = 0
+    socket.destroy = function destroy() {
+      this.destroyed = true
+      this.destroyCount += 1
+      this.emit('close')
+    }
+    return socket
+  }
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      async text() { return JSON.stringify({ keys: [jwk] }) },
+    })
+    await apply(ctx, {
+      enabled: true,
+      publicHostname: 'dsh.example.com',
+      teamDomain: 'https://team.cloudflareaccess.com',
+      audience: 'aud-1',
+      allowedIdentities: [],
+      tunnelMode: 'token',
+      tunnelId: '',
+      credentialsFile: '',
+      cloudflaredPath: '',
+      clockSkewSeconds: 30,
+    })
+    assert.equal(typeof upgradeHandler, 'function')
+    assert.equal(typeof authenticate, 'function')
+    const now = Math.floor(Date.now() / 1000)
+    const tokenFor = (subject) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'kid-1' })).toString('base64url')
+      const payload = Buffer.from(JSON.stringify({
+        iss: 'https://team.cloudflareaccess.com',
+        aud: ['aud-1'],
+        sub: subject,
+        iat: now - 5,
+        nbf: now - 5,
+        exp: now + 3600,
+      })).toString('base64url')
+      const signature = cryptoSign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url')
+      return `${header}.${payload}.${signature}`
+    }
+    const nextCalls = { value: 0 }
+
+    const activePeer = authenticate({ headers: { 'cf-access-jwt-assertion': tokenFor('active') } })
+    assert.ok(activePeer)
+    const activeSocket = makeSocket()
+    upgradeHandler({}, activeSocket, Buffer.alloc(0), activePeer, () => { nextCalls.value += 1 })
+    assert.equal(nextCalls.value, 1, 'an active owned upgrade continues to the next handler')
+    peerControllers[0].abort()
+    assert.equal(activeSocket.destroyed, true, 'an active owned upgrade socket is attached and released with its peer')
+
+    const abortedPeer = authenticate({ headers: { 'cf-access-jwt-assertion': tokenFor('aborted') } })
+    assert.ok(abortedPeer)
+    peerControllers[1].abort()
+    assert.equal(abortedPeer.signal.aborted, true)
+    const abortedSocket = makeSocket()
+    upgradeHandler({}, abortedSocket, Buffer.alloc(0), abortedPeer, () => { nextCalls.value += 1 })
+    assert.equal(abortedSocket.destroyed, true, 'an already aborted peer socket is destroyed directly')
+    assert.equal(nextCalls.value, 1, 'an already aborted upgrade does not reach the next handler')
+
+    for (const peer of [
+      { id: 'foreign-peer', signal: new AbortController().signal, dispose() {} },
+      undefined,
+    ]) {
+      const socket = makeSocket()
+      const before = nextCalls.value
+      upgradeHandler({}, socket, Buffer.alloc(0), peer, () => { nextCalls.value += 1 })
+      assert.equal(nextCalls.value, before + 1, 'active non-owned or missing peers still reach next')
+      assert.equal(socket.destroyed, false)
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const dispose of disposers.splice(0)) await dispose?.()
+    await new Promise((resolve) => server.close(resolve))
   }
 })

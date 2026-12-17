@@ -382,6 +382,67 @@ test('provisionFromUi reports when the API Token could not be stored in DSH Cred
   assert.match(warned, /Cloudflare API Token/)
 })
 
+test('provisionFromUi reports a final state-read failure after saving both tokens without an intermediate read', async () => {
+  const h = makeHarness()
+  const events = []
+  const originalDescribe = h.ctx.credentials.describe
+  const originalSet = h.ctx.credentials.set
+  const originalEditRow = h.ctx.configEditor.editRow
+  h.ctx.credentials.describe = async (ref) => {
+    events.push(`describe:${ref}`)
+    if (h.credentials.has(CLOUDFLARE_API_TOKEN_REF)) throw new Error('state backend unavailable')
+    return originalDescribe(ref)
+  }
+  h.ctx.credentials.set = async (ref, value) => {
+    await originalSet(ref, value)
+    events.push(`set:${ref}`)
+  }
+  h.ctx.configEditor.editRow = async (entry, change) => {
+    const result = await originalEditRow(entry, change)
+    if (entry === h.mainEntry) events.push('main-config-saved')
+    return result
+  }
+
+  await assert.rejects(
+    provisionFromUi(
+      h.ctx,
+      { host: '127.0.0.1:3080' },
+      { config: uiConfig(), apiToken: 'api-token-test' },
+      { fetchImpl: makeFetch() },
+    ),
+    (error) => {
+      assert.equal(error.statusCode, 500)
+      assert.equal(error.code, 'state-read-failed')
+      assert.equal(error.message, '远程访问配置已保存，但读取最新状态失败。请刷新页面确认已保存状态。')
+      assert.equal(error.partial, true)
+      assert.equal(error.partialDetails.length, 1)
+      assert.match(error.partialDetails[0], /^state: .*state backend unavailable$/)
+      return true
+    },
+  )
+  assert.equal(h.credentials.get(TUNNEL_TOKEN_REF), 'tunnel-token-1')
+  assert.equal(h.credentials.get(CLOUDFLARE_API_TOKEN_REF), 'api-token-test')
+  assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, true)
+  assert.equal(h.mainEntry.fiber.effectiveConfig.publicHostname, HOST)
+  assert.equal(h.mainEntry.fiber.effectiveConfig.tunnelMode, 'token')
+  assert.equal(h.connectionEntry.fiber.effectiveConfig.trustedHosts.includes(HOST), true)
+
+  const mainSavedAt = events.indexOf('main-config-saved')
+  const apiTokenSavedAt = events.indexOf(`set:${CLOUDFLARE_API_TOKEN_REF}`)
+  assert.ok(mainSavedAt >= 0)
+  assert.ok(apiTokenSavedAt > mainSavedAt)
+  assert.equal(
+    events.slice(mainSavedAt + 1, apiTokenSavedAt).some((event) => event.startsWith('describe:')),
+    false,
+    'provisioning must not read display state between saving the main config and saving the API token',
+  )
+  assert.equal(
+    events.slice(apiTokenSavedAt + 1).some((event) => event.startsWith('describe:')),
+    true,
+    'the final state read still runs after the API token is saved',
+  )
+})
+
 test('the provision HTTP route enforces method, content type, body cap and remote-save guard', async () => {
   const h = makeHarness()
   const makeRes = () => ({

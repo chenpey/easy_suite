@@ -485,6 +485,9 @@ function createCloudflareClient({
             { code: "tunnel-config-source-mismatch" }
           );
         }
+        if (typeof found.id !== "string" || found.id.trim() === "") {
+          throw new CloudflareApiError("Cloudflare \u8FD4\u56DE\u4E86\u7F3A\u5931\u6216\u65E0\u6548\u7684 Tunnel ID\u3002", { code: "invalid-response" });
+        }
         return found;
       }
       if (!hasNextPage(payload, tunnels.length, page)) return void 0;
@@ -675,11 +678,11 @@ async function provisionCloudflare({
   const tunnel = existingTunnel ?? await api.createTunnel(zone.accountId, tunnelName);
   const tunnelToken = await api.getTunnelToken(zone.accountId, tunnel.id);
   const target = `${tunnel.id}.cfargotunnel.com`;
-  const records = sameNameRecords(await api.listDnsRecords(zone.zoneId, host), host);
-  assertDnsAvailable(host, records, target.toLowerCase());
   const currentConfig = await api.getTunnelConfiguration(zone.accountId, tunnel.id);
   const nextConfig = withPublishedApplication(currentConfig, host, service);
   await api.putTunnelConfiguration(zone.accountId, tunnel.id, nextConfig);
+  const records = sameNameRecords(await api.listDnsRecords(zone.zoneId, host), host);
+  assertDnsAvailable(host, records, target.toLowerCase());
   let createdDns = false;
   let updatedDns = false;
   if (records.length === 1) {
@@ -1015,7 +1018,8 @@ async function prepareSavePlan(ctx, headers, body) {
   if (normalized !== void 0 && normalized.tunnelMode === "token") {
     const available = tokenAction === "set" ? true : tokenAction === "clear" ? false : tokenState.tokenConfigured;
     if (!available) {
-      throw new AdminError("Tunnel Token \u4E0D\u53EF\u7528\uFF1A\u8BF7\u5728\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\u3002", 400, "token-missing");
+      const message = tokenAction === "clear" ? "\u5F53\u524D\u5DF2\u542F\u7528 token \u6A21\u5F0F\u7684\u8FDC\u7A0B\u8BBF\u95EE\uFF0C\u4E0D\u80FD\u6E05\u9664 Tunnel Token\u3002\u8BF7\u5148\u53D6\u6D88\u52FE\u9009\u300C\u542F\u7528\u8FDC\u7A0B\u8BBF\u95EE\u300D\u5E76\u4FDD\u5B58\uFF0C\u518D\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684 Tunnel Token\uFF1B\u6E05\u9664\u4E0D\u4F1A\u4FEE\u6539\u5176\u5B83\u914D\u7F6E\u3002" : "Tunnel Token \u4E0D\u53EF\u7528\uFF1A\u8BF7\u5728\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\u3002";
+      throw new AdminError(message, 400, "token-missing");
     }
   }
   let oldStoredToken;
@@ -1158,7 +1162,19 @@ async function executeSavePlan(ctx, plan) {
     throw new AdminError(errorMessage(error), systemError ? 500 : 400, "save-failed");
   }
 }
-async function saveConfigLocked(ctx, headers, body) {
+async function describeStateAfterWrite(ctx, headers) {
+  try {
+    return await describeState(ctx, headers);
+  } catch (error) {
+    throw new AdminError(
+      "\u8FDC\u7A0B\u8BBF\u95EE\u914D\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u8BFB\u53D6\u6700\u65B0\u72B6\u6001\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u9875\u9762\u786E\u8BA4\u5DF2\u4FDD\u5B58\u72B6\u6001\u3002",
+      500,
+      "state-read-failed",
+      { partial: true, partialDetails: [`state: ${errorMessage(error)}`] }
+    );
+  }
+}
+async function saveConfigLocked(ctx, headers, body, { readState = true } = {}) {
   const plan = await prepareSavePlan(ctx, headers, body);
   const apiToken = plan.apiToken;
   await executeSavePlan(ctx, plan);
@@ -1185,7 +1201,7 @@ async function saveConfigLocked(ctx, headers, body) {
       );
     }
   }
-  return describeState(ctx, headers);
+  return readState ? describeStateAfterWrite(ctx, headers) : void 0;
 }
 function readApiTokenInput(body) {
   if (body.apiToken === void 0) return "";
@@ -1312,7 +1328,7 @@ async function provisionFromUiLocked(ctx, headers, body, options = {}) {
     audience: provisioned.audience,
     tunnelMode: "token"
   };
-  await saveConfigLocked(ctx, headers, { config: nextConfig, tunnelToken: provisioned.tunnelToken });
+  await saveConfigLocked(ctx, headers, { config: nextConfig, tunnelToken: provisioned.tunnelToken }, { readState: false });
   let apiTokenSaved = null;
   if (apiTokenInput !== "") {
     apiTokenSaved = false;
@@ -1323,7 +1339,7 @@ async function provisionFromUiLocked(ctx, headers, body, options = {}) {
       ctx.logger?.warn?.("cloudflare-remote: \u4FDD\u5B58 Cloudflare API Token \u5931\u8D25", error);
     }
   }
-  const state = await describeState(ctx, headers);
+  const state = await describeStateAfterWrite(ctx, headers);
   return {
     ...state,
     provision: {

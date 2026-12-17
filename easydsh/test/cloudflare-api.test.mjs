@@ -503,6 +503,49 @@ test('provisionCloudflare rejects a locally-managed tunnel with the same name', 
   )
 })
 
+test('provisionCloudflare rejects a reused tunnel without a non-empty string id before any write', async () => {
+  for (const [label, id] of [
+    ['missing', undefined],
+    ['empty', ''],
+    ['whitespace', '   '],
+    ['non-string', 42],
+  ]) {
+    const { fetchImpl, calls } = makeFetch(({ method, pathname, query }) => {
+      if (method === 'GET' && pathname === '/user/tokens/verify') return verify()
+      if (method === 'GET' && pathname === '/zones' && query.get('name') === HOST) return { payload: { success: true, result: [] } }
+      if (method === 'GET' && pathname === '/zones' && query.get('name') === 'example.com') {
+        return { payload: { success: true, result: [{ id: 'zone-1', name: 'example.com', status: 'active', account: { id: 'acct-1' } }] } }
+      }
+      if (method === 'GET' && pathname === '/accounts/acct-1/access/organizations') {
+        return { payload: { success: true, result: { auth_domain: 'team.cloudflareaccess.com' } } }
+      }
+      if (method === 'GET' && pathname === '/accounts/acct-1/access/apps') {
+        return { payload: { success: true, result: [{ id: 'app-existing', aud: 'aud-existing', type: 'self_hosted', destinations: [{ type: 'public', uri: `https://${HOST}/` }] }] } }
+      }
+      if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
+        const found = { name: 'easydsh-dsh.example.com', config_src: 'cloudflare' }
+        if (label !== 'missing') found.id = id
+        return { payload: { success: true, result: [found] } }
+      }
+      return undefined
+    })
+    await assert.rejects(
+      provisionCloudflare({ token: 'not-a-real-api-token-placeholder', hostname: HOST, service: SERVICE, fetchImpl }),
+      (error) => {
+        assert.ok(error instanceof CloudflareApiError, label)
+        assert.equal(error.code, 'invalid-response', label)
+        assert.match(error.message, /Tunnel ID/, label)
+        return true
+      },
+    )
+    assert.equal(calls.some((call) => call.pathname.endsWith('/token')), false, label)
+    assert.equal(calls.some((call) => call.pathname.endsWith('/configurations')), false, label)
+    assert.equal(calls.some((call) => call.pathname.includes('/dns_records')), false, label)
+    assert.equal(calls.some((call) => ['POST', 'PUT', 'PATCH'].includes(call.method)), false, label)
+    assert.equal(calls.some((call) => call.pathname.includes('undefined')), false, label)
+  }
+})
+
 test('accessIncludeRules rejects uppercase SUB: entries', () => {
   assert.throws(() => accessIncludeRules(['SUB:user-1']), /sub:/)
 })
@@ -524,7 +567,7 @@ test('network and timeout failures surface as CloudflareApiError codes', async (
   await assert.rejects(timeout.request('GET', '/zones'), (error) => error instanceof CloudflareApiError && error.code === 'timeout')
 })
 
-test('a DNS record created between the two reads stops provisioning before ingress write', async () => {
+test('a DNS record created before ingress write is re-read after PUT and stops before any DNS write', async () => {
   let dnsReads = 0
   const { fetchImpl, calls } = makeFetch(({ method, pathname, query }) => {
     if (method === 'GET' && pathname === '/user/tokens/verify') return verify()
@@ -547,6 +590,12 @@ test('a DNS record created between the two reads stops provisioning before ingre
     if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/token') {
       return { payload: { success: true, result: 'tunnel-token' } }
     }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations') {
+      return { payload: { success: true, result: { config: null } } }
+    }
+    if (method === 'PUT' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations') {
+      return { payload: { success: true, result: {} } }
+    }
     if (method === 'GET' && pathname === '/zones/zone-1/dns_records') {
       dnsReads += 1
       if (dnsReads === 1) return { payload: { success: true, result: [] } }
@@ -563,7 +612,18 @@ test('a DNS record created between the two reads stops provisioning before ingre
     provisionCloudflare({ token: 'secret-token', hostname: HOST, service: SERVICE, fetchImpl }),
     (error) => error instanceof CloudflareApiError && error.code === 'dns-conflict',
   )
-  assert.equal(calls.some((call) => call.method === 'PUT' || call.method === 'POST' && call.pathname.includes('dns_records')), false)
+  const dnsReadsAt = calls
+    .map((call, index) => ({ call, index }))
+    .filter(({ call }) => call.method === 'GET' && call.pathname === '/zones/zone-1/dns_records')
+  assert.equal(dnsReadsAt.length, 2)
+  const ingressPutAt = calls.findIndex((call) => call.method === 'PUT' && call.pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations')
+  assert.ok(ingressPutAt > dnsReadsAt[0].index, 'the ingress PUT happens after the first DNS read')
+  assert.ok(ingressPutAt < dnsReadsAt[1].index, 'the final DNS read happens after the ingress PUT')
+  assert.equal(
+    calls.some((call) => call.pathname.startsWith('/zones/zone-1/dns_records') && call.method !== 'GET'),
+    false,
+    'a DNS conflict found by the final read must not produce a DNS write',
+  )
 })
 
 test('API token normalization removes invisible copy artifacts before building the Authorization header', async () => {

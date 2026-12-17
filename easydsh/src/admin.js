@@ -383,7 +383,10 @@ async function prepareSavePlan(ctx, headers, body) {
   if (normalized !== undefined && normalized.tunnelMode === 'token') {
     const available = tokenAction === 'set' ? true : tokenAction === 'clear' ? false : tokenState.tokenConfigured
     if (!available) {
-      throw new AdminError('Tunnel Token 不可用：请在设置页填写并保存 Tunnel Token。', 400, 'token-missing')
+      const message = tokenAction === 'clear'
+        ? '当前已启用 token 模式的远程访问，不能清除 Tunnel Token。请先取消勾选「启用远程访问」并保存，再清除已保存的 Tunnel Token；清除不会修改其它配置。'
+        : 'Tunnel Token 不可用：请在设置页填写并保存 Tunnel Token。'
+      throw new AdminError(message, 400, 'token-missing')
     }
   }
 
@@ -540,7 +543,20 @@ async function executeSavePlan(ctx, plan) {
   }
 }
 
-async function saveConfigLocked(ctx, headers, body) {
+async function describeStateAfterWrite(ctx, headers) {
+  try {
+    return await describeState(ctx, headers)
+  } catch (error) {
+    throw new AdminError(
+      '远程访问配置已保存，但读取最新状态失败。请刷新页面确认已保存状态。',
+      500,
+      'state-read-failed',
+      { partial: true, partialDetails: [`state: ${errorMessage(error)}`] },
+    )
+  }
+}
+
+async function saveConfigLocked(ctx, headers, body, { readState = true } = {}) {
   const plan = await prepareSavePlan(ctx, headers, body)
   const apiToken = plan.apiToken
   await executeSavePlan(ctx, plan)
@@ -567,7 +583,7 @@ async function saveConfigLocked(ctx, headers, body) {
       )
     }
   }
-  return describeState(ctx, headers)
+  return readState ? describeStateAfterWrite(ctx, headers) : undefined
 }
 
 function readApiTokenInput(body) {
@@ -716,7 +732,7 @@ async function provisionFromUiLocked(ctx, headers, body, options = {}) {
     audience: provisioned.audience,
     tunnelMode: 'token',
   }
-  await saveConfigLocked(ctx, headers, { config: nextConfig, tunnelToken: provisioned.tunnelToken })
+  await saveConfigLocked(ctx, headers, { config: nextConfig, tunnelToken: provisioned.tunnelToken }, { readState: false })
   // Only persist a token the user pasted here. A token resolved from the
   // environment or DSH Credentials must not be copied to disk implicitly.
   // null means no write was attempted; true/false reflects the write result.
@@ -730,7 +746,7 @@ async function provisionFromUiLocked(ctx, headers, body, options = {}) {
       ctx.logger?.warn?.('cloudflare-remote: 保存 Cloudflare API Token 失败', error)
     }
   }
-  const state = await describeState(ctx, headers)
+  const state = await describeStateAfterWrite(ctx, headers)
   return {
     ...state,
     provision: {

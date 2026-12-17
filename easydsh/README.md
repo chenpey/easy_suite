@@ -44,7 +44,7 @@ github:chenpey/easy_suite#main&path:/easydsh
 ## 日常管理
 
 - **公网只读保护**：经 Cloudflare 公网域名访问设置页时为只读，修改与保存需在本机 DSH 页面操作。
-- **暂停 / 清除凭据**：取消勾选「启用远程访问」并保存即可停止隧道；当 Tunnel Token 或 API Token 保存在 DSH Credentials 且表单无未保存修改时，可在页面底部单独清除。
+- **暂停 / 清除凭据**：取消勾选「启用远程访问」并保存即可停止隧道；当 Tunnel Token 或 API Token 保存在 DSH Credentials 且表单无未保存修改时，可在页面底部单独清除。token 模式清除已保存的 Tunnel Token 前，须先取消勾选「启用远程访问」并保存；清除不会修改其它配置。
 - **重新配置**：修改公网主机名或更换 API Token 后，再次点击「自动配置并启用」即可更新 Cloudflare 资源并保存。
 
 ## 开发与测试

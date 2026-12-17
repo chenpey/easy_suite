@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { saveConfig } from '../src/admin.js'
+import { handleApi, saveConfig } from '../src/admin.js'
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -79,6 +79,9 @@ function makeHarness(options = {}) {
     },
     credentials: {
       async describe() {
+        if (options.failDescribeAfterWrite && calls.editRows.length > 0) {
+          throw new Error('state backend unavailable')
+        }
         if (stored !== undefined) return { configured: true, source: 'file' }
         if (envToken !== undefined) return { configured: true, source: 'env' }
         return { configured: false }
@@ -133,18 +136,100 @@ test('a pasted public URL and bare team name are saved in canonical form and aut
   assert.equal(h.connectionEntry.fiber.effectiveConfig.trustedHosts.includes('dsh.example.test'), true)
 })
 
-test('clearing a stored token while enabled is rejected with token-missing', async () => {
+test('clearing a stored token while enabled is rejected with token-missing and an actionable prompt', async () => {
   const host = 'dsh.example.test'
   const h = makeHarness({
     stored: 'stored-token',
     trustedHosts: [host],
     mainConfig: { enabled: true, publicHostname: host, tunnelMode: 'token' },
   })
+  const configBefore = structuredClone(h.mainEntry.fiber.effectiveConfig)
   await assert.rejects(
     saveConfig(h.ctx, headers, { config: uiConfig({ publicHostname: host }), clearTunnelToken: true }),
-    (error) => error.statusCode === 400 && error.code === 'token-missing',
+    (error) => {
+      assert.equal(error.statusCode, 400)
+      assert.equal(error.code, 'token-missing')
+      assert.equal(
+        error.message,
+        '当前已启用 token 模式的远程访问，不能清除 Tunnel Token。请先取消勾选「启用远程访问」并保存，再清除已保存的 Tunnel Token；清除不会修改其它配置。',
+      )
+      return true
+    },
   )
   assert.equal(h.stored, 'stored-token')
+  assert.deepEqual(h.mainEntry.fiber.effectiveConfig, configBefore)
+  assert.equal(h.calls.unset, 0)
+  assert.equal(h.calls.editRowAttempts.length, 0)
+})
+
+test('a token-missing save with no token action keeps the original prompt', async () => {
+  const host = 'dsh.example.test'
+  const h = makeHarness({
+    trustedHosts: [host],
+    mainConfig: { enabled: true, publicHostname: host, tunnelMode: 'token' },
+  })
+  await assert.rejects(
+    saveConfig(h.ctx, headers, { config: uiConfig({ publicHostname: host }) }),
+    (error) => {
+      assert.equal(error.statusCode, 400)
+      assert.equal(error.code, 'token-missing')
+      assert.equal(error.message, 'Tunnel Token 不可用：请在设置页填写并保存 Tunnel Token。')
+      assert.doesNotMatch(error.message, /清除/)
+      return true
+    },
+  )
+  assert.equal(h.calls.unset, 0)
+  assert.equal(h.calls.editRowAttempts.length, 0)
+})
+
+test('a final state read failure after a complete save returns state-read-failed and keeps the new values', async () => {
+  const host = 'new.dsh.example.test'
+  const h = makeHarness({
+    stored: 'old-stored-token',
+    trustedHosts: ['old.dsh.example.test'],
+    mainConfig: { enabled: true, publicHostname: 'old.dsh.example.test', tunnelMode: 'token' },
+    failDescribeAfterWrite: true,
+  })
+  const res = {
+    headersSent: false,
+    destroyed: false,
+    writeHead(status, responseHeaders) {
+      this.status = status
+      this.headers = responseHeaders
+      this.headersSent = true
+    },
+    end(text) { this.body = text },
+  }
+  const body = {
+    config: uiConfig({ publicHostname: host }),
+    tunnelToken: 'new-tunnel-token',
+    apiToken: 'api-token-test',
+  }
+  const req = {
+    url: '/cloudflare-remote/api/config',
+    method: 'POST',
+    headers: { host: '127.0.0.1:3080', 'content-type': 'application/json' },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) },
+  }
+  await handleApi(h.ctx, req, res, { principal: { kind: 'owner' } })
+  const payload = JSON.parse(res.body)
+  assert.equal(res.status, 500)
+  assert.equal(payload.ok, false)
+  assert.equal(payload.code, 'state-read-failed')
+  assert.equal(payload.error, '远程访问配置已保存，但读取最新状态失败。请刷新页面确认已保存状态。')
+  assert.equal(payload.partial, true)
+  assert.equal(payload.partialDetails.length, 1)
+  assert.match(payload.partialDetails[0], /^state: .*state backend unavailable$/)
+  assert.equal(Object.hasOwn(payload, 'config'), false)
+  assert.equal(Object.hasOwn(payload, 'tokenSource'), false)
+  assert.equal(Object.hasOwn(payload, 'provision'), false)
+
+  assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, true)
+  assert.equal(h.mainEntry.fiber.effectiveConfig.publicHostname, host)
+  assert.equal(h.connectionEntry.fiber.effectiveConfig.trustedHosts.includes(host), true)
+  assert.deepEqual(h.calls.set, ['new-tunnel-token', 'api-token-test'])
+  assert.equal(h.calls.unset, 0)
+  assert.equal(h.calls.editRowAttempts.length, 1)
 })
 
 test('tokenAction none with no credential change does not touch credentials on a failed main apply', async () => {

@@ -15,6 +15,7 @@ import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { scrubCloudflareEnv } from './e2e-env.mjs'
 import { issuerPreloadSource, startJwksProxy } from './e2e-jwks-proxy.mjs'
 
 if (process.env.DSH_E2E !== '1') {
@@ -81,7 +82,7 @@ function httpRequest(port, { method = 'GET', path = '/', headers = {}, body } = 
   })
 }
 function dshEnv(home) {
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home }
+  const env = { ...scrubCloudflareEnv(process.env), ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home }
   delete env.DSH_PROFILE
   delete env.DSH_PROFILE_DIR
   return env
@@ -294,6 +295,17 @@ async function main() {
   assert.equal(savedToken1.json.tokenConfigured, true)
   assert.equal(savedToken1.json.config.tunnelMode, 'token')
   await waitForToken(fakeToken, 'ui-token-one')
+  const beforeRejectedClear = (await apiA('GET', '/config')).json
+  assert.equal(beforeRejectedClear.tokenSource, 'stored')
+  const clearWhileEnabled = await apiA('POST', '/config', {
+    json: { config: tokenConfig, clearTunnelToken: true },
+  })
+  assert.equal(clearWhileEnabled.status, 400, `clear while enabled: ${clearWhileEnabled.status} ${clearWhileEnabled.text.slice(0, 300)}`)
+  assert.equal(clearWhileEnabled.json.code, 'token-missing')
+  assert.match(String(clearWhileEnabled.json.error), /请先取消勾选「启用远程访问」并保存/)
+  const afterRejectedClear = (await apiA('GET', '/config')).json
+  assert.equal(afterRejectedClear.tokenSource, 'stored')
+  assert.deepEqual(afterRejectedClear.config, beforeRejectedClear.config, 'a rejected clear changes no config field')
   const tokenArgs = (await fs.readFile(fakeArgs, 'utf8')).trim().split('\n')
   assert.deepEqual(tokenArgs, ['tunnel', '--no-autoupdate', 'run'])
   assert.equal((await fs.readFile(patchA, 'utf8')).includes('ui-token-one'), false, 'the token is not written to the profile')

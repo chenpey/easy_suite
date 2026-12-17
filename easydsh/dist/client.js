@@ -55,6 +55,7 @@ window.__ModuleLoader__.load({
       clearToken: '清除已保存的 Token',
       clearTokenConfirm: '只清除保存在 DSH Credentials 中的 Tunnel Token？其它配置不会改变。',
       clearTokenDirty: '先保存或放弃表单修改，才能清除已保存的 Token。',
+      clearTokenEnabled: '当前已启用 token 模式。请先取消勾选「启用远程访问」并保存，再清除已保存的 Token；清除本身不会修改其它配置。',
       hostTrusted: 'DSH 已信任这个主机名。',
       hostAutoTrust: '保存启用时会自动把该主机名加入 DSH 的 connection.trustedHosts。',
       readOnlyRemote: '当前页面经 Cloudflare 公网域名访问，配置为只读。请在本机 DSH 页面修改并保存：',
@@ -103,6 +104,7 @@ window.__ModuleLoader__.load({
       clearToken: 'Clear saved token',
       clearTokenConfirm: 'Clear only the Tunnel token stored in DSH Credentials? Other settings will not change.',
       clearTokenDirty: 'Save or discard your edits before clearing the saved token.',
+      clearTokenEnabled: 'Remote access is enabled in token mode. Uncheck "Enable remote access", save, then clear the saved token. Clearing the token itself does not change other settings.',
       hostTrusted: 'DSH already trusts this hostname.',
       hostAutoTrust: 'Saving with remote access enabled adds this hostname to DSH connection.trustedHosts.',
       readOnlyRemote: 'This page is read-only because it is served through the public Cloudflare hostname. Edit and save from a local DSH page:',
@@ -294,7 +296,8 @@ window.__ModuleLoader__.load({
         try {
           const { data, status } = await fetchConfig()
           if (data === null || data.ok !== true) {
-            const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${tRef.current('loadFailed')} (HTTP ${status})`
+            const hasError = data !== null && data !== undefined && typeof data.error === 'string' && data.error.trim() !== ''
+            const message = hasError ? data.error : `HTTP ${status}`
             throw new Error(message)
           }
           setApiTokenInput('')
@@ -340,6 +343,8 @@ window.__ModuleLoader__.load({
       const dirty = JSON.stringify(configFromForm(form, identitiesText, clockSkewText)) !== JSON.stringify(snapshotFromServer(server.config))
         || apiTokenInput.trim() !== ''
       const disabled = readOnly || saving || provisioning || clearing
+      const tokenClearBlocked = server.config.enabled === true && server.config.tunnelMode === 'token'
+      const clearTokenHint = dirty ? 'clearTokenDirty' : tokenClearBlocked ? 'clearTokenEnabled' : undefined
       const patchForm = (field, value) => { setForm((prev) => ({ ...prev, [field]: value })) }
       const noticeNode = notice === null
         ? null
@@ -436,8 +441,16 @@ window.__ModuleLoader__.load({
             data = null
           }
           if (data === null || data.ok !== true) {
-            const message = data !== null && data !== undefined && typeof data.error === 'string' ? data.error : `${t('provisionFailed')} (HTTP ${res.status})`
-            setNotice({ kind: 'error', text: `${t('provisionFailed')}: ${message}` })
+            const hasError = data !== null && data !== undefined && typeof data.error === 'string' && data.error.trim() !== ''
+            const message = hasError ? data.error : `HTTP ${res.status}`
+            const isPartial = data !== null && data !== undefined && data.partial === true
+            const partialList = isPartial && Array.isArray(data.partialDetails) ? data.partialDetails : []
+            const partial = isPartial ? ` ${partialList.join('; ')}` : ''
+            if (isPartial) await refreshAfterPartial()
+            setNotice({
+              kind: 'error',
+              text: `${isPartial ? message : `${t('provisionFailed')}: ${message}`}${partial}`,
+            })
             return
           }
           applyServer(data)
@@ -461,7 +474,7 @@ window.__ModuleLoader__.load({
       }
 
       const clearSavedToken = () => {
-        if (disabled || clearing || dirty || actionLock.current) return
+        if (disabled || clearing || dirty || tokenClearBlocked || actionLock.current) return
         if (typeof window.confirm === 'function' && !window.confirm(t('clearTokenConfirm'))) return
         setClearing(true)
         void submit({ config: snapshotFromServer(server.config), clearTunnelToken: true }, { quietSaving: true }).finally(() => { setClearing(false) })
@@ -572,11 +585,14 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'cfr-button cfr-button-secondary',
-              disabled: disabled || clearing || dirty,
-              title: dirty ? t('clearTokenDirty') : undefined,
+              disabled: disabled || clearing || dirty || tokenClearBlocked,
+              title: clearTokenHint === undefined ? undefined : t(clearTokenHint),
+              'aria-describedby': clearTokenHint === undefined ? undefined : 'cfr-clear-token-hint',
               onClick: clearSavedToken,
             }, t('clearToken')),
-            dirty ? h('p', { className: 'cfr-hint' }, t('clearTokenDirty')) : null,
+            clearTokenHint === undefined
+              ? null
+              : h('p', { className: 'cfr-hint', id: 'cfr-clear-token-hint' }, t(clearTokenHint)),
           )
           : null,
         apiTokenStored

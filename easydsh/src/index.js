@@ -325,6 +325,10 @@ export async function apply(ctx, rawConfig) {
       response.end(ACCESS_LOGIN_RETRY_HTML)
     })
     ctx.on('webserver/upgrade', (request, socket, head, peer, next) => {
+      if (peer?.signal?.aborted === true) {
+        socket.destroy()
+        return
+      }
       if (peer !== undefined && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket)
       return next()
     })

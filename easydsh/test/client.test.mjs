@@ -68,6 +68,8 @@ function serverState({
   audience = '',
   apiTokenConfigured = false,
   hostTrusted = false,
+  tokenSource = null,
+  tunnelMode = 'token',
 } = {}) {
   return {
     ok: true,
@@ -77,7 +79,7 @@ function serverState({
       teamDomain,
       audience,
       allowedIdentities: [],
-      tunnelMode: 'token',
+      tunnelMode,
       tunnelId: '',
       credentialsFile: '',
       cloudflaredPath: '',
@@ -85,7 +87,7 @@ function serverState({
     },
     canSave: true,
     tokenConfigured: false,
-    tokenSource: null,
+    tokenSource,
     hostTrusted,
     viaCloudflare: false,
     apiTokenConfigured,
@@ -94,7 +96,7 @@ function serverState({
   }
 }
 
-async function mountSettings(server) {
+async function mountSettings(server, options = {}) {
   let component
   let latestTree
   const fetchCalls = []
@@ -149,8 +151,10 @@ async function mountSettings(server) {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
     fetchCalls.push({ url, method, body })
     if (method === 'GET' && url === CONFIG_URL) {
-      return { ok: true, status: 200, async json() { return server } }
+      if (options.getResponse !== undefined) return options.getResponse()
+      return { ok: true, status: 200, async json() { return options.getServer?.() ?? server } }
     }
+    if (options.postResponse !== undefined) return options.postResponse(url, init)
     return { ok: false, status: 400, async json() { return { ok: false, error: 'test stop' } } }
   }
 
@@ -202,9 +206,16 @@ async function mountSettings(server) {
     await settle()
     return fetchCalls.filter((call) => call.method === 'POST')
   }
+  const clickProvision = async () => {
+    const button = findElement(latestTree, (node) => node.type === 'button' && node.props.children === 'provision')
+    assert.ok(button, 'the settings page renders a provision button')
+    button.props.onClick()
+    await settle()
+    return fetchCalls.filter((call) => call.method === 'POST')
+  }
 
   await settle()
-  return { get tree() { return latestTree }, fetchCalls, changeText, setEnabled, clickSave, settle }
+  return { get tree() { return latestTree }, fetchCalls, changeText, setEnabled, clickSave, clickProvision, settle }
 }
 
 test('client inline zh/en dictionaries stay key-for-key aligned', async () => {
@@ -228,6 +239,14 @@ test('client inline zh/en dictionaries stay key-for-key aligned', async () => {
   const enKeys = Object.keys(dictionaries.en).sort()
   assert.deepEqual(zhKeys, enKeys)
   assert.ok(zhKeys.length > 0)
+  assert.equal(
+    dictionaries.zh.clearTokenEnabled,
+    '当前已启用 token 模式。请先取消勾选「启用远程访问」并保存，再清除已保存的 Token；清除本身不会修改其它配置。',
+  )
+  assert.equal(
+    dictionaries.en.clearTokenEnabled,
+    'Remote access is enabled in token mode. Uncheck "Enable remote access", save, then clear the saved token. Clearing the token itself does not change other settings.',
+  )
   assert.equal(source.includes('innerHTML'), false)
   assert.equal(source.includes('dangerouslySetInnerHTML'), false)
   for (const key of [
@@ -369,4 +388,141 @@ test('save with an already configured setup but a changed hostname runs one-clic
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, PROVISION_URL)
   assert.equal(calls[0].body.config.publicHostname, 'new.dsh.example.com')
+})
+
+function tokenClearButton(tree) {
+  return findElement(tree, (node) => node.type === 'button' && node.props.children === 'clearToken')
+}
+
+test('clearing a stored tunnel token is disabled while the saved configuration enables token mode', async () => {
+  const page = await mountSettings(serverState({
+    enabled: true,
+    publicHostname: 'dsh.example.com',
+    teamDomain: 'https://team.cloudflareaccess.com',
+    audience: 'aud-1',
+    tokenSource: 'stored',
+  }))
+  const button = tokenClearButton(page.tree)
+  assert.ok(button, 'the page renders the tunnel-token clear button')
+  assert.equal(button.props.disabled, true)
+  const hintId = button.props['aria-describedby']
+  assert.ok(hintId, 'the disabled clear button has an associated explanation')
+  const hint = findElement(page.tree, (node) => node.props?.id === hintId)
+  assert.ok(hint, 'the explanation referenced by the clear button is rendered')
+  assert.equal(hint.props.children, 'clearTokenEnabled')
+  assert.equal(button.props.title, 'clearTokenEnabled')
+
+  button.props.onClick()
+  await page.settle()
+  assert.equal(page.fetchCalls.filter((call) => call.method === 'POST').length, 0)
+
+  await page.changeText('cfr-public-hostname', 'other.dsh.example.com')
+  const dirtyButton = tokenClearButton(page.tree)
+  assert.equal(dirtyButton.props.disabled, true)
+  const dirtyHint = findElement(page.tree, (node) => node.props?.id === dirtyButton.props['aria-describedby'])
+  assert.equal(dirtyHint.props.children, 'clearTokenDirty')
+  assert.equal(dirtyButton.props.title, 'clearTokenDirty')
+})
+
+test('clearing a stored tunnel token remains available when disabled or in local mode', async () => {
+  for (const state of [
+    serverState({ enabled: false, tunnelMode: 'token', tokenSource: 'stored' }),
+    serverState({
+      enabled: true,
+      tunnelMode: 'local',
+      tokenSource: 'stored',
+      teamDomain: 'https://team.cloudflareaccess.com',
+      audience: 'aud-1',
+    }),
+  ]) {
+    const page = await mountSettings(state)
+    const button = tokenClearButton(page.tree)
+    assert.ok(button)
+    assert.equal(button.props.disabled, false)
+    button.props.onClick()
+    await page.settle()
+    const posts = page.fetchCalls.filter((call) => call.method === 'POST')
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].url, CONFIG_URL)
+    assert.equal(posts[0].body.clearTunnelToken, true)
+    assert.equal(posts[0].body.config.enabled, state.config.enabled)
+    assert.equal(posts[0].body.config.tunnelMode, state.config.tunnelMode)
+  }
+})
+
+test('a partial auto-provision state-read failure shows server text, refreshes, and keeps the token input', async () => {
+  const initial = serverState()
+  const updated = serverState({
+    enabled: true,
+    teamDomain: 'https://team.cloudflareaccess.com',
+    audience: 'aud-1',
+    apiTokenConfigured: true,
+    tokenSource: 'stored',
+  })
+  let provisioned = false
+  const page = await mountSettings(initial, {
+    getServer: () => provisioned ? updated : initial,
+    postResponse: async (url) => {
+      if (url === PROVISION_URL) {
+        provisioned = true
+        return {
+          ok: false,
+          status: 500,
+          async json() {
+            return {
+              ok: false,
+              code: 'state-read-failed',
+              error: '远程访问配置已保存，但读取最新状态失败。请刷新页面确认已保存状态。',
+              partial: true,
+              partialDetails: ['state: describe failed'],
+            }
+          },
+        }
+      }
+      return { ok: false, status: 400, async json() { return { ok: false, error: 'test stop' } } }
+    },
+  })
+  await page.changeText('cfr-api-token', 'pasted-token')
+  const posts = await page.clickProvision()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].url, PROVISION_URL)
+  assert.equal(posts[0].body.apiToken, 'pasted-token')
+  const alert = findElement(page.tree, (node) => node.props?.role === 'alert')
+  assert.ok(alert)
+  assert.equal(
+    alert.props.children,
+    '远程访问配置已保存，但读取最新状态失败。请刷新页面确认已保存状态。 state: describe failed',
+  )
+  assert.equal(String(alert.props.children).includes('provisionFailed'), false)
+  assert.equal(page.fetchCalls.filter((call) => call.method === 'GET').length, 2, 'the client refreshes once after a partial provision')
+  assert.equal(page.fetchCalls.filter((call) => call.method === 'POST' && call.url === PROVISION_URL).length, 1)
+  const tokenInput = findElement(page.tree, (node) => node.type === 'input' && node.props.id === 'cfr-api-token')
+  assert.equal(tokenInput.props.value, 'pasted-token')
+})
+
+test('a non-JSON config load falls back to one load-failed prefix', async () => {
+  const page = await mountSettings(serverState(), {
+    getResponse: async () => ({
+      ok: false,
+      status: 502,
+      async json() { throw new SyntaxError('not json') },
+    }),
+  })
+  const alert = findElement(page.tree, (node) => node.props?.role === 'alert')
+  assert.ok(alert)
+  assert.equal(alert.props.children, 'loadFailed: HTTP 502')
+})
+
+test('a non-JSON auto-provision failure falls back to one provision-failed prefix', async () => {
+  const page = await mountSettings(serverState(), {
+    postResponse: async () => ({
+      ok: false,
+      status: 502,
+      async json() { throw new SyntaxError('not json') },
+    }),
+  })
+  await page.clickProvision()
+  const alert = findElement(page.tree, (node) => node.props?.role === 'alert')
+  assert.ok(alert)
+  assert.equal(alert.props.children, 'provisionFailed: HTTP 502')
 })
