@@ -9,9 +9,18 @@
  * the tunnel.
  */
 import { randomUUID } from 'node:crypto'
-import { constants as fsConstants, promises as fs } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { expandHome, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
+import {
+  CLOUDFLARE_API_TOKEN_REF,
+  expandHome,
+  MAX_CLOCK_SKEW_SECONDS,
+  normalizeConfig,
+  normalizePublicHostname,
+  TUNNEL_TOKEN_REF,
+} from './config.js'
+import { CloudflareApiError, createCloudflareClient, provisionCloudflare } from './cloudflare-api.js'
+import { errorMessage } from './errors.js'
+import { readTunnelTokenFile } from './files.js'
 
 export const name = 'cloudflare-remote-admin'
 export const inject = ['webServer', 'configEditor', 'credentials']
@@ -20,6 +29,9 @@ export const inject = ['webServer', 'configEditor', 'credentials']
 export const API_PREFIX = '/cloudflare-remote/api'
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_TOKEN_LENGTH = 16 * 1024
+const MAX_API_TOKEN_LENGTH = 4096
+// Cordis FiberState.ACTIVE; DSH's config-editor uses the same numeric check.
+const FIBER_STATE_ACTIVE = 2
 
 class AdminError extends Error {
   constructor(message, statusCode = 400, code = 'invalid-request', extra = {}) {
@@ -35,10 +47,6 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** @param peer - admitted DSH Peer; only the owner principal may manage settings. */
 export function isOwnerPeer(peer) {
   return peer !== null && typeof peer === 'object' && peer.principal?.kind === 'owner'
@@ -50,12 +58,18 @@ export function isOwnerPeer(peer) {
  * @param headers - request headers object.
  * @param publicHostname - configured public hostname, if known.
  */
+function bareHost(value) {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  const withoutPort = raw.replace(/:\d+$/, '')
+  return withoutPort.endsWith('.') ? withoutPort.slice(0, -1) : withoutPort
+}
+
 export function isViaCloudflare(headers, publicHostname = '') {
   const h = isRecord(headers) ? headers : {}
   if (h['cf-ray'] !== undefined || h['cf-connecting-ip'] !== undefined || h['cf-access-jwt-assertion'] !== undefined) return true
-  const host = typeof h.host === 'string' ? h.host.trim().toLowerCase() : ''
-  const name = typeof publicHostname === 'string' ? publicHostname.trim().toLowerCase() : ''
-  return name !== '' && (host === name || host.startsWith(`${name}:`))
+  const host = bareHost(h.host)
+  const name = bareHost(publicHostname)
+  return name !== '' && host === name
 }
 
 /**
@@ -92,7 +106,7 @@ export function isPublicHostTrusted(trustedHosts, publicHostname) {
       return false
     }
     const hasExplicitPort = entryUrl.port !== '' || alternate.port !== ''
-    return hasExplicitPort ? entryUrl.host === hostUrl.host : entryUrl.hostname === hostUrl.hostname
+    return !hasExplicitPort && entryUrl.hostname === hostUrl.hostname
   })
 }
 
@@ -143,7 +157,9 @@ export function sanitizeUiConfig(input) {
     throw new AdminError('tunnelMode 只能是 token 或 local', 400, 'invalid-config')
   }
   const skew = input.clockSkewSeconds === undefined ? 30 : input.clockSkewSeconds
-  if (typeof skew !== 'number' || !Number.isFinite(skew)) throw new AdminError('clockSkewSeconds 必须是数字', 400, 'invalid-config')
+  if (typeof skew !== 'number' || !Number.isFinite(skew) || skew < 0 || skew > MAX_CLOCK_SKEW_SECONDS) {
+    throw new AdminError('clockSkewSeconds 必须是 0–120 之间的数字', 400, 'invalid-config')
+  }
   return {
     enabled: input.enabled,
     publicHostname: typeof input.publicHostname === 'string' ? input.publicHostname.trim() : '',
@@ -193,10 +209,7 @@ async function readableNonEmptyFile(path) {
   const expanded = expandHome(path.trim())
   if (!isAbsolute(expanded)) return false
   try {
-    const stat = await fs.stat(expanded)
-    if (!stat.isFile()) return false
-    await fs.access(expanded, fsConstants.R_OK)
-    return (await fs.readFile(expanded, 'utf8')).trim() !== ''
+    return (await readTunnelTokenFile(expanded)).trim() !== ''
   } catch {
     return false
   }
@@ -227,12 +240,28 @@ export async function getTokenState(credentials, tunnelTokenFile = '') {
   return fileOk ? { tokenConfigured: true, tokenSource: 'token-file' } : { tokenConfigured: false, tokenSource: null }
 }
 
+async function getApiTokenState(credentials, { strict = false } = {}) {
+  try {
+    const info = await credentials.describe(CLOUDFLARE_API_TOKEN_REF)
+    const described = sourceFromDescribe(info)
+    return { configured: described !== null, stored: described === 'stored', source: described }
+  } catch (error) {
+    if (strict) {
+      throw new AdminError(`读取 DSH Credentials 失败：${errorMessage(error)}`, 500, 'credentials-error')
+    }
+    // The API token is optional state for the UI; a describe failure must not
+    // make the main config endpoint or a successful save response unreadable.
+    return { configured: false, stored: false, source: null }
+  }
+}
+
 async function describeState(ctx, headers) {
   const { main, connection } = findEntries(ctx)
   if (main === undefined) throw new AdminError('找不到 cloudflare-remote 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
   const effective = entryConfig(main)
   const config = projectConfig(effective)
   const token = await getTokenState(ctx.credentials, typeof effective.tunnelTokenFile === 'string' ? effective.tunnelTokenFile : '')
+  const apiTokenState = await getApiTokenState(ctx.credentials)
   const trusted = effectiveTrustedHosts(connection)
   const hostTrusted = isPublicHostTrusted(trusted, config.publicHostname)
   const viaCloudflare = headers === undefined ? false : isViaCloudflare(headers, config.publicHostname)
@@ -244,6 +273,8 @@ async function describeState(ctx, headers) {
     hostTrusted,
     viaCloudflare,
     canSave: !viaCloudflare,
+    apiTokenConfigured: apiTokenState.configured,
+    apiTokenSource: apiTokenState.source,
     localOrigin: ctx.webServer.getOrigin(),
   }
 }
@@ -253,18 +284,20 @@ async function readJsonBody(req) {
   if (!/^application\/json(?:\s*;|$)/i.test(String(contentType))) {
     throw new AdminError('Content-Type 必须是 application/json', 415, 'unsupported-media-type')
   }
+  const declaredLength = Number(req.headers?.['content-length'])
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    throw new AdminError('请求体过大（上限 64 KiB）', 413, 'body-too-large')
+  }
   let size = 0
-  let tooLarge = false
   const chunks = []
   for await (const chunk of req) {
-    size += chunk.length
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buffer.length
     if (size > MAX_BODY_BYTES) {
-      tooLarge = true
-      continue
+      throw new AdminError('请求体过大（上限 64 KiB）', 413, 'body-too-large')
     }
-    chunks.push(chunk)
+    chunks.push(buffer)
   }
-  if (tooLarge) throw new AdminError('请求体过大（上限 64 KiB）', 413, 'body-too-large')
   if (size === 0) throw new AdminError('请求体为空', 400, 'invalid-json')
   let parsed
   try {
@@ -282,21 +315,25 @@ async function readJsonBody(req) {
  * @param headers - request headers (used for the remote-save guard).
  * @param body - parsed POST body: { config, tunnelToken?, clearTunnelToken? }.
  */
-const saveQueues = new WeakMap()
+const writeQueues = new WeakMap()
 
 /**
- * Serialize saves per admin instance. Reading the old token/trustedHosts,
- * writing three stores and compensating must not interleave with another save
- * that could otherwise be rolled back by this one.
+ * Serialize every settings write (save and one-click provisioning) per admin
+ * instance. Provisioning takes tens of seconds; a concurrent save must not
+ * interleave with its snapshot or credential writes.
  */
-export async function saveConfig(ctx, headers, body) {
-  const previous = saveQueues.get(ctx) ?? Promise.resolve()
-  const current = previous.catch(() => {}).then(() => saveConfigLocked(ctx, headers, body))
-  saveQueues.set(ctx, current.catch(() => {}))
+function enqueueWrite(ctx, task) {
+  const previous = writeQueues.get(ctx) ?? Promise.resolve()
+  const current = previous.catch(() => {}).then(task)
+  writeQueues.set(ctx, current.catch(() => {}))
   return current
 }
 
-async function saveConfigLocked(ctx, headers, body) {
+export async function saveConfig(ctx, headers, body) {
+  return enqueueWrite(ctx, () => saveConfigLocked(ctx, headers, body))
+}
+
+async function prepareSavePlan(ctx, headers, body) {
   const { main, connection } = findEntries(ctx)
   if (main === undefined) throw new AdminError('找不到 cloudflare-remote 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
   const effective = entryConfig(main)
@@ -314,6 +351,18 @@ async function saveConfigLocked(ctx, headers, body) {
   const clearTunnelToken = body.clearTunnelToken === true
   if (clearTunnelToken && tunnelToken !== '') throw new AdminError('不能同时设置和清除 Tunnel Token', 400, 'invalid-config')
   const tokenAction = tunnelToken !== '' ? 'set' : clearTunnelToken ? 'clear' : 'none'
+
+  const apiTokenInput = readApiTokenInput(body)
+  const clearApiToken = body.clearApiToken === true
+  if (clearApiToken && apiTokenInput !== '') {
+    throw new AdminError('不能同时设置和清除 Cloudflare API Token', 400, 'invalid-config')
+  }
+  if (clearApiToken) {
+    const apiState = await getApiTokenState(ctx.credentials, { strict: true })
+    if (!apiState.stored) {
+      throw new AdminError('只有保存在 DSH Credentials 中的 Cloudflare API Token 才能在这里清除；当前来源无法在界面清除。', 400, 'api-token-not-stored')
+    }
+  }
 
   let tokenState
   try {
@@ -338,6 +387,12 @@ async function saveConfigLocked(ctx, headers, body) {
   } catch (error) {
     throw new AdminError(errorMessage(error), 400, 'invalid-config')
   }
+  if (normalized !== undefined) {
+    // Store the canonical forms so the trusted-host check and the next page
+    // load see exactly the hostname/issuer that verification will use.
+    patch.publicHostname = normalized.publicHostname
+    patch.teamDomain = normalized.issuer
+  }
   if (normalized !== undefined && normalized.tunnelMode === 'token') {
     let available = tokenAction === 'set' ? true : tokenAction === 'clear' ? false : tokenState.tokenConfigured
     if (!available) {
@@ -349,7 +404,7 @@ async function saveConfigLocked(ctx, headers, body) {
   }
 
   let oldStoredToken
-  if (tokenState.tokenSource === 'stored') {
+  if (tokenAction !== 'none' && tokenState.tokenSource === 'stored') {
     try {
       const hit = await ctx.credentials.resolve(TUNNEL_TOKEN_REF)
       oldStoredToken = typeof hit?.value === 'string' ? hit.value : undefined
@@ -370,33 +425,93 @@ async function saveConfigLocked(ctx, headers, body) {
       throw new AdminError('无法读取 connection 的 trustedHosts（connection 行未激活或格式未知），不能自动加入公网主机名。', 409, 'trusted-hosts-unavailable')
     }
   }
-  const oldConnectionRaw = needTrust ? structuredClone(rawConfig(connection)) : undefined
+  const connectionRaw = needTrust ? rawConfig(connection) : undefined
+  const oldTrustedHostsPresent = connectionRaw !== undefined && Object.hasOwn(connectionRaw, 'trustedHosts')
+  const oldTrustedHostsRaw = oldTrustedHostsPresent ? structuredClone(connectionRaw.trustedHosts) : undefined
+  const mainConfigBefore = main.fiber?.config
+  return {
+    main,
+    connection,
+    patch,
+    tokenAction,
+    tunnelToken,
+    oldStoredToken,
+    trustedBefore,
+    needTrust,
+    oldTrustedHostsPresent,
+    oldTrustedHostsRaw,
+    clearApiToken,
+    apiToken: apiTokenInput,
+    mainConfigBefore,
+  }
+}
 
+async function executeSavePlan(ctx, plan) {
+  const {
+    main,
+    connection,
+    patch,
+    tokenAction,
+    tunnelToken,
+    oldStoredToken,
+    trustedBefore,
+    needTrust,
+    oldTrustedHostsPresent,
+    oldTrustedHostsRaw,
+    mainConfigBefore,
+  } = plan
   let credentialChanged = false
   let connectionChanged = false
   try {
     if (tokenAction === 'set') {
-      await ctx.credentials.set(TUNNEL_TOKEN_REF, tunnelToken)
+      try {
+        await ctx.credentials.set(TUNNEL_TOKEN_REF, tunnelToken)
+      } catch (error) {
+        throw new AdminError(`保存 Tunnel Token 到 DSH Credentials 失败：${errorMessage(error)}`, 500, 'credentials-error')
+      }
       credentialChanged = true
     } else if (tokenAction === 'clear') {
-      await ctx.credentials.unset(TUNNEL_TOKEN_REF)
+      try {
+        await ctx.credentials.unset(TUNNEL_TOKEN_REF)
+      } catch (error) {
+        throw new AdminError(`从 DSH Credentials 清除 Tunnel Token 失败：${errorMessage(error)}`, 500, 'credentials-error')
+      }
       credentialChanged = true
     }
     if (needTrust) {
-      await ctx.configEditor.edit(connection, (currentConnection) => ({
-        ...currentConnection,
-        trustedHosts: [...trustedBefore, patch.publicHostname],
-      }))
-      connectionChanged = true
+      let appended = false
+      await ctx.configEditor.edit(connection, (currentConnection) => {
+        const base = Array.isArray(currentConnection?.trustedHosts)
+          ? currentConnection.trustedHosts
+          : trustedBefore
+        if (base.includes(patch.publicHostname)) return currentConnection
+        appended = true
+        return {
+          ...currentConnection,
+          trustedHosts: [...base, patch.publicHostname],
+        }
+      })
+      connectionChanged = appended
     }
     const finalPatch = { ...patch }
     if (tokenAction !== 'none') finalPatch.credentialRevision = randomUUID()
     await ctx.configEditor.editRow(main, (currentMain) => ({ ...currentMain, ...finalPatch }))
   } catch (error) {
     const rollbackErrors = []
-    if (connectionChanged && oldConnectionRaw !== undefined) {
+    if (connectionChanged) {
       try {
-        await ctx.configEditor.edit(connection, () => oldConnectionRaw)
+        await ctx.configEditor.edit(connection, (currentConnection) => {
+          const next = { ...currentConnection }
+          if (!oldTrustedHostsPresent) {
+            delete next.trustedHosts
+          } else if (!Array.isArray(oldTrustedHostsRaw)) {
+            next.trustedHosts = structuredClone(oldTrustedHostsRaw)
+          } else {
+            const existing = Array.isArray(currentConnection?.trustedHosts) ? currentConnection.trustedHosts : []
+            next.trustedHosts = existing.filter((entry) => entry !== patch.publicHostname)
+          }
+          return next
+        })
       } catch (rollbackError) {
         rollbackErrors.push(`connection.trustedHosts: ${errorMessage(rollbackError)}`)
       }
@@ -410,12 +525,21 @@ async function saveConfigLocked(ctx, headers, body) {
       }
     }
     if (credentialChanged) {
-      // Connection rollback may already have reloaded the main plugin with the
-      // new token; force one more reload after the credential is restored.
-      try {
-        await ctx.configEditor.editRow(main, (currentMain) => ({ ...currentMain, credentialRevision: randomUUID() }))
-      } catch (rollbackError) {
-        rollbackErrors.push(`reload: ${errorMessage(rollbackError)}`)
+      // DSH's rejected editRow reconciles the prior patches again. If that
+      // rollback (or a connection rollback) restarted the active main plugin,
+      // it may hold the new token; reload once after restoring credentials. A
+      // schema-rejected edit never touched the fiber's raw config, so it does
+      // not need a second activation attempt (which could mask a clean 400
+      // with a redundant reload failure).
+      const currentMain = findEntries(ctx).main
+      const mayHoldNewToken = connectionChanged
+        || (currentMain !== undefined && currentMain.fiber?.config !== mainConfigBefore)
+      if (mayHoldNewToken && currentMain?.fiber?.state === FIBER_STATE_ACTIVE) {
+        try {
+          await ctx.configEditor.editRow(currentMain, (config) => ({ ...config, credentialRevision: randomUUID() }))
+        } catch (rollbackError) {
+          rollbackErrors.push(`reload: ${errorMessage(rollbackError)}`)
+        }
       }
     }
     if (rollbackErrors.length > 0) {
@@ -427,9 +551,188 @@ async function saveConfigLocked(ctx, headers, body) {
       )
     }
     if (error instanceof AdminError) throw error
-    throw new AdminError(errorMessage(error), 400, 'save-failed')
+    const systemError = typeof error?.code === 'string' && /^(?:E[A-Z0-9]+|ERR_[A-Z0-9_]+)$/.test(error.code)
+    throw new AdminError(errorMessage(error), systemError ? 500 : 400, 'save-failed')
+  }
+}
+
+async function saveConfigLocked(ctx, headers, body) {
+  const plan = await prepareSavePlan(ctx, headers, body)
+  const apiToken = plan.apiToken
+  await executeSavePlan(ctx, plan)
+  if (plan.clearApiToken) {
+    try {
+      await ctx.credentials.unset(CLOUDFLARE_API_TOKEN_REF)
+    } catch (error) {
+      throw new AdminError(
+        `远程访问配置已保存，但 Cloudflare API Token 未能从 DSH Credentials 清除：${errorMessage(error)}。`,
+        500,
+        'api-token-clear-failed',
+        { partial: true, partialDetails: [`credentials: ${errorMessage(error)}`] },
+      )
+    }
+  } else if (apiToken !== '') {
+    try {
+      await ctx.credentials.set(CLOUDFLARE_API_TOKEN_REF, apiToken)
+    } catch (error) {
+      throw new AdminError(
+        `远程访问配置已保存，但 Cloudflare API Token 未能保存到 DSH Credentials：${errorMessage(error)}。请重新粘贴 Token 后保存。`,
+        500,
+        'api-token-save-failed',
+        { partial: true, partialDetails: [`credentials: ${errorMessage(error)}`] },
+      )
+    }
   }
   return describeState(ctx, headers)
+}
+
+function readApiTokenInput(body) {
+  if (body.apiToken === undefined) return ''
+  if (typeof body.apiToken !== 'string') throw new AdminError('apiToken 必须是字符串', 400, 'invalid-config')
+  const value = body.apiToken.trim()
+  if (body.apiToken !== '' && value === '') throw new AdminError('apiToken 不能只包含空白', 400, 'invalid-config')
+  if (value.length > MAX_API_TOKEN_LENGTH) throw new AdminError('apiToken 过长', 400, 'invalid-config')
+  if (/\s/.test(value)) throw new AdminError('apiToken 不能包含空白字符', 400, 'invalid-config')
+  return value
+}
+
+async function resolveCloudflareApiToken(ctx, input) {
+  const provided = typeof input === 'string' ? input.trim() : ''
+  if (provided !== '') return provided
+  try {
+    const hit = await ctx.credentials.resolve(CLOUDFLARE_API_TOKEN_REF)
+    const stored = typeof hit?.value === 'string' ? hit.value.trim() : ''
+    if (stored !== '') return stored
+  } catch (error) {
+    throw new AdminError(`读取 DSH Credentials 中的 Cloudflare API Token 失败：${errorMessage(error)}`, 500, 'credentials-error')
+  }
+  throw new AdminError('请填写 Cloudflare API Token。', 400, 'api-token-missing')
+}
+
+/**
+ * One-click setup: use a Cloudflare API token to find-or-create the Access
+ * application/policy, tunnel, ingress rule and DNS record, then save the
+ * resulting plugin config through the normal validated save path.
+ * @param ctx - admin plugin Context.
+ * @param headers - request headers (remote-save guard).
+ * @param body - { config, apiToken? }.
+ */
+/**
+ * Serialize provisioning per admin instance so two tabs cannot race the
+ * find-or-create Cloudflare calls for the same hostname.
+ */
+export async function provisionFromUi(ctx, headers, body, options = {}) {
+  return enqueueWrite(ctx, () => provisionFromUiLocked(ctx, headers, body, options))
+}
+
+async function provisionFromUiLocked(ctx, headers, body, options = {}) {
+  const { main } = findEntries(ctx)
+  if (main === undefined) throw new AdminError('找不到 cloudflare-remote 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
+  const current = projectConfig(entryConfig(main))
+  if (isViaCloudflare(headers, current.publicHostname)) {
+    throw new AdminError('正在经 Cloudflare 公网访问：保存会重启隧道并断开当前连接，此处只读。请在本机 DSH 页面（localOrigin）的 Plugins 配置页修改并保存。', 403, 'remote-save-disabled')
+  }
+  if (!isRecord(body)) throw new AdminError('请求体必须是 JSON 对象', 400, 'invalid-json')
+  const patch = sanitizeUiConfig(body.config)
+  const apiTokenInput = readApiTokenInput(body)
+  const apiToken = await resolveCloudflareApiToken(ctx, apiTokenInput)
+  let hostname = patch.publicHostname.trim()
+  if (hostname === '') {
+    try {
+      const zones = await createCloudflareClient({ token: apiToken, ...options }).listZones()
+      if (zones.length === 1) {
+        hostname = `dsh.${zones[0].name.toLowerCase()}`
+      } else if (zones.length === 0) {
+        throw new CloudflareApiError(
+          '没有找到可用的 Cloudflare Zone。请确认 Token 具有 Zone Read 权限，且资源范围包含目标域名。',
+          { code: 'zone-not-found' },
+        )
+      } else {
+        throw new CloudflareApiError(
+          `检测到多个 Cloudflare Zone（${zones.map((zone) => zone.name).join('、')}）。请在「公网主机名」里填一个，例如 dsh.${zones[0].name}。`,
+          { code: 'zone-ambiguous' },
+        )
+      }
+    } catch (error) {
+      if (error instanceof CloudflareApiError) throw new AdminError(error.message, 502, error.code)
+      throw error
+    }
+  }
+  try {
+    hostname = normalizePublicHostname(hostname)
+  } catch (error) {
+    throw new AdminError(errorMessage(error), 400, 'invalid-config')
+  }
+  try {
+    // Validate the form, trustedHosts availability and the save preconditions
+    // before any Cloudflare resource is created. The real values arrive after
+    // provisioning and go through saveConfig again.
+    await prepareSavePlan(ctx, headers, {
+      config: {
+        ...patch,
+        enabled: true,
+        publicHostname: hostname,
+        teamDomain: 'https://preflight.cloudflareaccess.com',
+        audience: 'preflight',
+        tunnelMode: 'token',
+      },
+      tunnelToken: 'preflight-token',
+    })
+  } catch (error) {
+    if (error instanceof AdminError) throw error
+    throw new AdminError(errorMessage(error), 400, 'invalid-config')
+  }
+  let provisioned
+  try {
+    provisioned = await provisionCloudflare({
+      token: apiToken,
+      hostname,
+      service: ctx.webServer.getOrigin(),
+      identities: patch.allowedIdentities,
+      ...options,
+    })
+  } catch (error) {
+    if (error instanceof CloudflareApiError) {
+      throw new AdminError(error.message, error.code === 'unsupported-identity' ? 400 : 502, error.code)
+    }
+    throw error
+  }
+  const nextConfig = {
+    ...patch,
+    enabled: true,
+    publicHostname: hostname,
+    teamDomain: provisioned.teamDomain,
+    audience: provisioned.audience,
+    tunnelMode: 'token',
+  }
+  await saveConfigLocked(ctx, headers, { config: nextConfig, tunnelToken: provisioned.tunnelToken })
+  // Only persist a token the user pasted here. A token resolved from the
+  // environment or DSH Credentials must not be copied to disk implicitly.
+  // null means no write was attempted; true/false reflects the write result.
+  let apiTokenSaved = null
+  if (apiTokenInput !== '') {
+    apiTokenSaved = false
+    try {
+      await ctx.credentials.set(CLOUDFLARE_API_TOKEN_REF, apiToken)
+      apiTokenSaved = true
+    } catch (error) {
+      ctx.logger?.warn?.('cloudflare-remote: 保存 Cloudflare API Token 失败', error)
+    }
+  }
+  const state = await describeState(ctx, headers)
+  return {
+    ...state,
+    provision: {
+      accessAppCreated: provisioned.accessAppCreated,
+      accessAppReused: provisioned.accessAppReused,
+      accessPoliciesUnchanged: provisioned.accessPoliciesUnchanged === true,
+      tunnelCreated: provisioned.tunnelCreated,
+      dnsRecordCreated: provisioned.dnsRecordCreated,
+      dnsRecordUpdated: provisioned.dnsRecordUpdated,
+      ownerEmail: provisioned.ownerEmail,
+      apiTokenSaved,
+    },
+  }
 }
 
 function sendJson(res, statusCode, payload, extraHeaders) {
@@ -450,6 +753,15 @@ export async function handleApi(ctx, req, res, peer) {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const sub = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname
     if (sub !== '/config') {
+      if (sub === '/provision') {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, code: 'method-not-allowed', error: '只支持 POST' }, { allow: 'POST' })
+          return
+        }
+        const body = await readJsonBody(req)
+        sendJson(res, 200, await provisionFromUi(ctx, req.headers, body))
+        return
+      }
       sendJson(res, 404, { ok: false, code: 'not-found', error: '未找到该接口' })
       return
     }
@@ -470,7 +782,12 @@ export async function handleApi(ctx, req, res, peer) {
         payload.partial = true
         payload.partialDetails = error.partialDetails
       }
-      sendJson(res, error.statusCode, payload)
+      const closeConnection = error.code === 'body-too-large'
+      if (closeConnection && typeof res.once === 'function') {
+        if (res.writableFinished === true) req.destroy?.()
+        else res.once('finish', () => req.destroy?.())
+      }
+      sendJson(res, error.statusCode, payload, closeConnection ? { connection: 'close' } : undefined)
       return
     }
     ctx.logger?.warn?.('cloudflare-remote: 配置接口内部错误', error)

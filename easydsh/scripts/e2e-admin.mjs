@@ -15,6 +15,7 @@ import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { issuerPreloadSource, startJwksProxy } from './e2e-jwks-proxy.mjs'
 
 if (process.env.DSH_E2E !== '1') {
   console.log('e2e-admin skipped: set DSH_E2E=1 to run the isolated DSH check')
@@ -32,12 +33,18 @@ const spec = process.argv[2] ?? packageRoot
 const work = await fs.mkdtemp(join(tmpdir(), 'dsh-cf-admin-e2e-'))
 const publicHost = 'dsh.example.test'
 const newHost = 'new.dsh.example.test'
+const issuerHost = 'team.cloudflareaccess.test'
+const dnsPreload = join(work, 'dns-preload.cjs')
+await fs.writeFile(dnsPreload, issuerPreloadSource(issuerHost))
 let jwksServer
+let jwksProxy
 let dsh
 let output = ''
 
 function scrub(text) {
-  return text.replace(/token=[{{SECRET_hwvj4z6f}}]+/g, 'token=[redacted]')
+  return text
+    .replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g, '[jwt]')
+    .replace(/token=[^\s&"'<>]+/gi, 'token=[redacted]')
 }
 function waitFor(predicate, timeoutMs, description) {
   const deadline = Date.now() + timeoutMs
@@ -79,6 +86,15 @@ function dshEnv(home) {
   delete env.DSH_PROFILE_DIR
   return env
 }
+function webEnv(home, certPath) {
+  const env = { ...dshEnv(home), NODE_EXTRA_CA_CERTS: certPath }
+  env.NODE_USE_ENV_PROXY = '1'
+  env.HTTPS_PROXY = jwksProxy.url
+  env.https_proxy = jwksProxy.url
+  env.NO_PROXY = '127.0.0.1,localhost,::1'
+  env.no_proxy = '127.0.0.1,localhost,::1'
+  return env
+}
 function runDsh(home, args) {
   const result = spawnSync(node, [cli, ...args], { env: dshEnv(home), encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
   if (result.error) throw result.error
@@ -86,8 +102,8 @@ function runDsh(home, args) {
 }
 function startWeb(home, certPath, extraArgs = []) {
   output = ''
-  const child = spawn(node, [cli, 'web', '--no-open', '--port', '0', ...extraArgs], {
-    env: { ...dshEnv(home), NODE_EXTRA_CA_CERTS: certPath },
+  const child = spawn(node, ['--require', dnsPreload, cli, 'web', '--no-open', '--port', '0', ...extraArgs], {
+    env: webEnv(home, certPath),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', (chunk) => { output += chunk })
@@ -138,7 +154,7 @@ async function main() {
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'e2e-key', alg: 'RS256', use: 'sig' }
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(work, 'key.pem'), '-out', join(work, 'cert.pem'),
-    '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-days', '1', '-subj', `/CN=${issuerHost}`, '-addext', `subjectAltName=IP:127.0.0.1,DNS:${issuerHost}`,
   ], { stdio: 'ignore' })
   const certPath = join(work, 'cert.pem')
   jwksServer = https.createServer({ key: await fs.readFile(join(work, 'key.pem')), cert: await fs.readFile(certPath) }, (req, res) => {
@@ -151,7 +167,8 @@ async function main() {
     res.end()
   })
   await new Promise((resolve) => jwksServer.listen(0, '127.0.0.1', resolve))
-  const issuer = `https://127.0.0.1:${jwksServer.address().port}`
+  jwksProxy = await startJwksProxy({ targetPort: jwksServer.address().port, issuerHost })
+  const issuer = `https://${issuerHost}`
   const aud = 'e2e-aud'
   const claims = (overrides = {}) => {
     const nowS = Math.floor(Date.now() / 1000)
@@ -390,6 +407,7 @@ try {
   if (Number.isInteger(leftoverPid) && leftoverPid > 0 && leftoverPid !== process.pid) {
     try { process.kill(leftoverPid, 'SIGKILL') } catch (error) { if (error?.code !== 'ESRCH') console.error('could not stop fake cloudflared', error) }
   }
+  jwksProxy?.close()
   jwksServer?.close()
   await fs.rm(work, { recursive: true, force: true }).catch(() => {})
 }

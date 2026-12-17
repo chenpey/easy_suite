@@ -68,3 +68,73 @@ test('persistent unknown statuses end as unknown', async () => {
     assert.equal(calls, 2)
   })
 })
+
+test('a listener that accepts but never answers times out and resolves unknown', async () => {
+  const sockets = new Set()
+  const server = http.createServer(() => {
+    // Intentionally never write a response.
+  })
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  try {
+    const result = await Promise.race([
+      probeTrustedHost(origin, 'dsh.example.com', { timeoutMs: 50, retries: 0 }),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ])
+    assert.deepEqual(result, { verdict: 'unknown', status: 0 })
+  } finally {
+    for (const socket of sockets) socket.destroy()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('unsupported probe origins and invalid headers resolve unknown without throwing', async () => {
+  assert.deepEqual(
+    await probeTrustedHost('ftp://127.0.0.1:1', 'dsh.example.com', { retries: 1, retryDelayMs: 1 }),
+    { verdict: 'unknown', status: 0 },
+  )
+  assert.deepEqual(
+    await probeTrustedHost('http://127.0.0.1:1', 'bad\nhost', { retries: 0, timeoutMs: 50 }),
+    { verdict: 'unknown', status: 0 },
+  )
+})
+
+test('an aborted probe signal stops retries and releases a hanging request promptly', async () => {
+  const sockets = new Set()
+  const server = http.createServer(() => {
+    // Intentionally never write a response.
+  })
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const controller = new AbortController()
+  try {
+    const started = Date.now()
+    const pending = probeTrustedHost(origin, 'dsh.example.com', {
+      timeoutMs: 5000,
+      retries: 5,
+      retryDelayMs: 200,
+      signal: controller.signal,
+    })
+    setTimeout(() => controller.abort(), 30)
+    const result = await pending
+    assert.deepEqual(result, { verdict: 'unknown', status: 0 })
+    assert.ok(Date.now() - started < 1000, 'abort must not wait for probe timeouts or retries')
+    const preAborted = new AbortController()
+    preAborted.abort()
+    assert.deepEqual(
+      await probeTrustedHost(origin, 'dsh.example.com', { signal: preAborted.signal, retries: 5 }),
+      { verdict: 'unknown', status: 0 },
+    )
+  } finally {
+    for (const socket of sockets) socket.destroy()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
