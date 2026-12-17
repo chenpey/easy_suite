@@ -116,7 +116,6 @@ function tokenConfig() {
     allowedIdentities: ['you@example.com'],
     clockSkewSeconds: 30,
     tunnelMode: 'token',
-    tunnelTokenFile: '/tmp/unused',
     tunnelId: '',
     credentialsFile: '',
     cloudflaredPath: '',

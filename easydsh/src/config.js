@@ -166,20 +166,13 @@ export function normalizeConfig(raw) {
     throw new Error('tunnelMode 只能是 token 或 local')
   }
 
-  if (config.tunnelTokenFile !== undefined && typeof config.tunnelTokenFile !== 'string') {
-    throw new Error('tunnelTokenFile 必须是字符串')
-  }
   if (config.credentialsFile !== undefined && typeof config.credentialsFile !== 'string') {
     throw new Error('credentialsFile 必须是字符串')
   }
 
-  let tunnelTokenFile = ''
   let tunnelId = ''
   let credentialsFile = ''
-  if (tunnelMode === 'token') {
-    const rawTokenFile = typeof config.tunnelTokenFile === 'string' ? config.tunnelTokenFile.trim() : ''
-    tunnelTokenFile = rawTokenFile === '' ? '' : requireAbsolutePath(rawTokenFile, 'tunnelTokenFile')
-  } else {
+  if (tunnelMode === 'local') {
     const rawId = typeof config.tunnelId === 'string' ? config.tunnelId.trim() : ''
     if (!TUNNEL_ID.test(rawId)) {
       throw new Error('tunnelId 必填：cloudflared Tunnel 的 UUID 或名称（1–64 位字母、数字、下划线、连字符）')
@@ -208,7 +201,6 @@ export function normalizeConfig(raw) {
     allowedIdentities,
     clockSkewSeconds,
     tunnelMode,
-    tunnelTokenFile,
     tunnelId,
     credentialsFile,
     cloudflaredPath: rawExecutable === '' ? '' : expandHome(rawExecutable),

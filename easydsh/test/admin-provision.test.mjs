@@ -34,7 +34,6 @@ function makeHarness() {
     credentialsFile: '',
     cloudflaredPath: '',
     clockSkewSeconds: 30,
-    tunnelTokenFile: '',
     credentialRevision: '',
   }
   const mainEntry = {

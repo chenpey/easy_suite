@@ -1,8 +1,7 @@
-/* dsh-cloudflare-remote 0.3.0 | MIT */
+/* dsh-cloudflare-remote 0.4.0 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
-import { isAbsolute as isAbsolute2 } from "node:path";
 
 // src/config.js
 import { homedir } from "node:os";
@@ -178,19 +177,12 @@ function normalizeConfig(raw) {
   } else {
     throw new Error("tunnelMode \u53EA\u80FD\u662F token \u6216 local");
   }
-  if (config.tunnelTokenFile !== void 0 && typeof config.tunnelTokenFile !== "string") {
-    throw new Error("tunnelTokenFile \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
-  }
   if (config.credentialsFile !== void 0 && typeof config.credentialsFile !== "string") {
     throw new Error("credentialsFile \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
   }
-  let tunnelTokenFile = "";
   let tunnelId = "";
   let credentialsFile = "";
-  if (tunnelMode === "token") {
-    const rawTokenFile = typeof config.tunnelTokenFile === "string" ? config.tunnelTokenFile.trim() : "";
-    tunnelTokenFile = rawTokenFile === "" ? "" : requireAbsolutePath(rawTokenFile, "tunnelTokenFile");
-  } else {
+  if (tunnelMode === "local") {
     const rawId = typeof config.tunnelId === "string" ? config.tunnelId.trim() : "";
     if (!TUNNEL_ID.test(rawId)) {
       throw new Error("tunnelId \u5FC5\u586B\uFF1Acloudflared Tunnel \u7684 UUID \u6216\u540D\u79F0\uFF081\u201364 \u4F4D\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u3001\u8FDE\u5B57\u7B26\uFF09");
@@ -217,7 +209,6 @@ function normalizeConfig(raw) {
     allowedIdentities,
     clockSkewSeconds,
     tunnelMode,
-    tunnelTokenFile,
     tunnelId,
     credentialsFile,
     cloudflaredPath: rawExecutable === "" ? "" : expandHome(rawExecutable)
@@ -700,74 +691,6 @@ function assertDnsAvailable(hostname, records, target) {
   }
 }
 
-// src/files.js
-import { constants as bufferConstants } from "node:buffer";
-import { constants as fsConstants, promises as fs } from "node:fs";
-var MAX_TUNNEL_TOKEN_FILE_BYTES = 64 * 1024;
-function openReadOnly() {
-  return fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0);
-}
-function assertSecureStat(stat) {
-  if (process.platform === "win32") return;
-  if ((stat.mode & 18) !== 0) {
-    throw new Error("\u6587\u4EF6\u6743\u9650\u8FC7\u5BBD\uFF08\u7EC4\u6216\u5176\u4ED6\u7528\u6237\u53EF\u5199\uFF09");
-  }
-  if (typeof process.getuid === "function") {
-    const uid = process.getuid();
-    if (stat.uid !== uid && stat.uid !== 0) {
-      throw new Error("\u6587\u4EF6\u5C5E\u4E3B\u4E0E\u5F53\u524D\u7528\u6237\u4E0D\u4E00\u81F4");
-    }
-  }
-}
-async function openRegularFile(filePath) {
-  if (!fsConstants.O_NOFOLLOW) {
-    const linkStat = await fs.lstat(filePath);
-    if (linkStat.isSymbolicLink()) throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
-  }
-  let handle;
-  try {
-    handle = await fs.open(filePath, openReadOnly());
-  } catch (error) {
-    if (error?.code === "ELOOP" || error?.code === "EMLINK") throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
-    throw error;
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) throw new Error("\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
-    assertSecureStat(stat);
-    return { handle, stat };
-  } catch (error) {
-    await handle.close().catch(() => void 0);
-    throw error;
-  }
-}
-async function readTunnelTokenFile(filePath, { maxBytes = MAX_TUNNEL_TOKEN_FILE_BYTES, onInsecurePermissions } = {}) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError("maxBytes \u5FC5\u987B\u662F\u6B63\u6574\u6570");
-  if (maxBytes > bufferConstants.MAX_LENGTH - 1) throw new RangeError("maxBytes \u8D85\u8FC7 Buffer \u4E0A\u9650");
-  const { handle, stat } = await openRegularFile(filePath);
-  try {
-    if (stat.size > maxBytes) throw new Error("\u6587\u4EF6\u8FC7\u5927");
-    if (process.platform !== "win32" && (stat.mode & 63) !== 0) {
-      onInsecurePermissions?.(stat.mode);
-    }
-    const buffer = Buffer.alloc(maxBytes + 1);
-    try {
-      let total = 0;
-      while (total < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
-        if (bytesRead === 0) break;
-        total += bytesRead;
-      }
-      if (total > maxBytes) throw new Error("\u6587\u4EF6\u8FC7\u5927");
-      return buffer.subarray(0, total).toString("utf8");
-    } finally {
-      buffer.fill(0);
-    }
-  } finally {
-    await handle.close();
-  }
-}
-
 // src/admin.js
 var name = "cloudflare-remote-admin";
 var inject = ["webServer", "configEditor", "credentials"];
@@ -905,22 +828,12 @@ function findEntries(ctx) {
   const connection = entries.find((entry) => entry.options?.id === "connection" && entry.options?.name === "@deepseek-ai/dsh-client-connection") ?? entries.find((entry) => entry.options?.id === "connection");
   return { main, connection };
 }
-async function readableNonEmptyFile(path) {
-  if (typeof path !== "string" || path.trim() === "") return false;
-  const expanded = expandHome(path.trim());
-  if (!isAbsolute2(expanded)) return false;
-  try {
-    return (await readTunnelTokenFile(expanded)).trim() !== "";
-  } catch {
-    return false;
-  }
-}
 function sourceFromDescribe(info) {
   if (info?.configured !== true) return null;
   if (info.source === "file") return "stored";
   return typeof info.source === "string" && info.source !== "" ? info.source : "env";
 }
-async function getTokenState(credentials, tunnelTokenFile = "") {
+async function getTokenState(credentials) {
   let info;
   try {
     info = await credentials.describe(TUNNEL_TOKEN_REF);
@@ -928,9 +841,7 @@ async function getTokenState(credentials, tunnelTokenFile = "") {
     throw new AdminError(`\u8BFB\u53D6 DSH Credentials \u5931\u8D25\uFF1A${errorMessage(error)}`, 500, "credentials-error");
   }
   const described = sourceFromDescribe(info);
-  if (described !== null) return { tokenConfigured: true, tokenSource: described };
-  const fileOk = await readableNonEmptyFile(tunnelTokenFile);
-  return fileOk ? { tokenConfigured: true, tokenSource: "token-file" } : { tokenConfigured: false, tokenSource: null };
+  return described !== null ? { tokenConfigured: true, tokenSource: described } : { tokenConfigured: false, tokenSource: null };
 }
 async function getApiTokenState(credentials, { strict = false } = {}) {
   try {
@@ -949,7 +860,7 @@ async function describeState(ctx, headers) {
   if (main === void 0) throw new AdminError("\u627E\u4E0D\u5230 cloudflare-remote \u914D\u7F6E\u884C\uFF08\u63D2\u4EF6\u672A\u5B89\u88C5\u6216\u672A\u6B63\u786E\u52A0\u8F7D\uFF09", 404, "missing-entry");
   const effective = entryConfig(main);
   const config = projectConfig(effective);
-  const token = await getTokenState(ctx.credentials, typeof effective.tunnelTokenFile === "string" ? effective.tunnelTokenFile : "");
+  const token = await getTokenState(ctx.credentials);
   const apiTokenState = await getApiTokenState(ctx.credentials);
   const trusted = effectiveTrustedHosts(connection);
   const hostTrusted = isPublicHostTrusted(trusted, config.publicHostname);
@@ -1039,7 +950,7 @@ async function prepareSavePlan(ctx, headers, body) {
   }
   let tokenState;
   try {
-    tokenState = await getTokenState(ctx.credentials, typeof effective.tunnelTokenFile === "string" ? effective.tunnelTokenFile : "");
+    tokenState = await getTokenState(ctx.credentials);
   } catch (error) {
     if (error instanceof AdminError) throw error;
     throw new AdminError(`\u8BFB\u53D6 DSH Credentials \u5931\u8D25\uFF1A${errorMessage(error)}`, 500, "credentials-error");
@@ -1051,10 +962,7 @@ async function prepareSavePlan(ctx, headers, body) {
   try {
     normalized = normalizeConfig({
       ...current,
-      ...patch,
-      // The form does not edit this legacy fallback, but the preflight must
-      // know whether a token file can still supply the token after a clear.
-      tunnelTokenFile: typeof effective.tunnelTokenFile === "string" ? effective.tunnelTokenFile : ""
+      ...patch
     });
   } catch (error) {
     throw new AdminError(errorMessage(error), 400, "invalid-config");
@@ -1064,12 +972,9 @@ async function prepareSavePlan(ctx, headers, body) {
     patch.teamDomain = normalized.issuer;
   }
   if (normalized !== void 0 && normalized.tunnelMode === "token") {
-    let available = tokenAction === "set" ? true : tokenAction === "clear" ? false : tokenState.tokenConfigured;
+    const available = tokenAction === "set" ? true : tokenAction === "clear" ? false : tokenState.tokenConfigured;
     if (!available) {
-      available = await readableNonEmptyFile(normalized.tunnelTokenFile);
-      if (!available) {
-        throw new AdminError("Tunnel Token \u4E0D\u53EF\u7528\uFF1A\u8BF7\u5728\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\uFF0C\u6216\u5148\u5728 tunnelTokenFile \u63D0\u4F9B\u53EF\u8BFB\u7684\u975E\u7A7A\u6587\u4EF6\u3002", 400, "token-missing");
-      }
+      throw new AdminError("Tunnel Token \u4E0D\u53EF\u7528\uFF1A\u8BF7\u5728\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\u3002", 400, "token-missing");
     }
   }
   let oldStoredToken;

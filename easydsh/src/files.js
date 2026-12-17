@@ -1,8 +1,4 @@
-import { constants as bufferConstants } from 'node:buffer'
 import { constants as fsConstants, promises as fs } from 'node:fs'
-
-/** Hard cap for the legacy tunnel token file; a valid token is far smaller. */
-export const MAX_TUNNEL_TOKEN_FILE_BYTES = 64 * 1024
 
 function openReadOnly() {
   // O_NONBLOCK keeps a FIFO or device swapped in after stat() from hanging the
@@ -57,36 +53,4 @@ async function openRegularFile(filePath) {
 export async function assertReadableRegularFile(filePath) {
   const { handle } = await openRegularFile(filePath)
   await handle.close()
-}
-
-/**
- * Read a bounded UTF-8 file, refusing non-regular files and oversized content.
- * @param filePath - configured token file path.
- * @param options - byte cap and an optional POSIX mode warning callback.
- */
-export async function readTunnelTokenFile(filePath, { maxBytes = MAX_TUNNEL_TOKEN_FILE_BYTES, onInsecurePermissions } = {}) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError('maxBytes 必须是正整数')
-  if (maxBytes > bufferConstants.MAX_LENGTH - 1) throw new RangeError('maxBytes 超过 Buffer 上限')
-  const { handle, stat } = await openRegularFile(filePath)
-  try {
-    if (stat.size > maxBytes) throw new Error('文件过大')
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
-      onInsecurePermissions?.(stat.mode)
-    }
-    const buffer = Buffer.alloc(maxBytes + 1)
-    try {
-      let total = 0
-      while (total < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null)
-        if (bytesRead === 0) break
-        total += bytesRead
-      }
-      if (total > maxBytes) throw new Error('文件过大')
-      return buffer.subarray(0, total).toString('utf8')
-    } finally {
-      buffer.fill(0)
-    }
-  } finally {
-    await handle.close()
-  }
 }

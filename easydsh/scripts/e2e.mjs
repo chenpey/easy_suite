@@ -346,14 +346,12 @@ async function main() {
   await fs.rm(fakeToken, { force: true })
   await fs.rm(fakeLogLevel, { force: true })
   const tokenValue = 'e2e-tunnel-token-not-real'
-  const tokenFile = join(work, 'tunnel.token')
-  await fs.writeFile(tokenFile, tokenValue, { mode: 0o600 })
-  const tokenConfig = { ...pluginConfig, tunnelMode: 'token', tunnelId: '', credentialsFile: '', tunnelTokenFile: tokenFile }
+  const tokenConfig = { ...pluginConfig, tunnelMode: 'token', tunnelId: '', credentialsFile: '' }
   await fs.writeFile(join(profileDir, 'cordis.patch.yml'),
     `- id: cloudflare-remote\n  name: dsh-cloudflare-remote\n  config: ${JSON.stringify(tokenConfig)}\n`)
   output = ''
   dsh = spawn(node, ['--require', dnsPreload, cli, 'web', '--no-open', '--port', '0', '--trusted-host', publicHost], {
-    env: webEnv(certPath),
+    env: { ...webEnv(certPath), CLOUDFLARE_TUNNEL_TOKEN: tokenValue },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   dsh.stdout.on('data', (chunk) => { output += chunk })

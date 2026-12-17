@@ -1,8 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import {
   getTokenState,
   handleApi,
@@ -196,25 +193,12 @@ test('a response that finishes synchronously still destroys the rejected oversiz
   assert.ok(destroys > 0, 'finish-triggered request destruction must be registered before res.end()')
 })
 
-test('token state distinguishes stored, environment, token-file fallback and missing values', async () => {
+test('token state distinguishes stored, environment and missing values', async () => {
   const credentials = (info) => ({ async describe() { return info } })
   assert.deepEqual(await getTokenState(credentials({ configured: true, source: 'file' })), { tokenConfigured: true, tokenSource: 'stored' })
   assert.deepEqual(await getTokenState(credentials({ configured: true, source: 'env' })), { tokenConfigured: true, tokenSource: 'env' })
   assert.deepEqual(await getTokenState(credentials({ configured: true, source: 'project-env' })), { tokenConfigured: true, tokenSource: 'project-env' })
   assert.deepEqual(await getTokenState(credentials({ configured: true, source: 'user-env' })), { tokenConfigured: true, tokenSource: 'user-env' })
-  assert.deepEqual(await getTokenState(credentials({ configured: false }), ''), { tokenConfigured: false, tokenSource: null })
-
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-cf-admin-'))
-  try {
-    const file = join(dir, 'token')
-    await writeFile(file, 'token-from-file\n')
-    assert.deepEqual(await getTokenState(credentials({ configured: false }), file), { tokenConfigured: true, tokenSource: 'token-file' })
-    await writeFile(file, '   \n')
-    assert.deepEqual(await getTokenState(credentials({ configured: false }), file), { tokenConfigured: false, tokenSource: null })
-    await writeFile(file, 'x'.repeat(64 * 1024 + 1))
-    assert.deepEqual(await getTokenState(credentials({ configured: false }), file), { tokenConfigured: false, tokenSource: null })
-    await assert.rejects(getTokenState({ async describe() { throw new Error('offline') } }, ''), /DSH Credentials/)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+  assert.deepEqual(await getTokenState(credentials({ configured: false })), { tokenConfigured: false, tokenSource: null })
+  await assert.rejects(getTokenState({ async describe() { throw new Error('offline') } }), /DSH Credentials/)
 })

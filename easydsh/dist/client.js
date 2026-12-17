@@ -72,7 +72,6 @@ window.__ModuleLoader__.load({
       tokenHint: 'Tunnel → Overview → Tunnel token → 复制。保存后存入 DSH Credentials。',
       tokenSourceStored: '当前来源：DSH Credentials 已保存。',
       tokenSourceEnv: '当前来源：环境变量或 .env。',
-      tokenSourceFile: '当前来源：tunnelTokenFile 文件。',
       tokenSourceEmpty: '尚未配置。',
       clearToken: '清除已保存的 Token',
       clearTokenConfirm: '只清除保存在 DSH Credentials 中的 Tunnel Token？其它配置不会改变。',
@@ -149,7 +148,6 @@ window.__ModuleLoader__.load({
       tokenHint: 'Tunnel → Overview → Tunnel token → Copy. Stored in DSH Credentials after saving.',
       tokenSourceStored: 'Source: saved in DSH Credentials.',
       tokenSourceEnv: 'Source: environment variable or .env.',
-      tokenSourceFile: 'Source: the tunnelTokenFile file.',
       tokenSourceEmpty: 'Not configured yet.',
       clearToken: 'Clear saved token',
       clearTokenConfirm: 'Clear only the Tunnel token stored in DSH Credentials? Other settings will not change.',
@@ -255,7 +253,6 @@ window.__ModuleLoader__.load({
 
     function tokenSourceText(t, source) {
       if (source === 'stored') return t('tokenSourceStored')
-      if (source === 'token-file') return t('tokenSourceFile')
       if (source === 'env' || source === 'project-env' || source === 'user-env') return t('tokenSourceEnv')
       if (source === null || source === undefined) return t('tokenSourceEmpty')
       return `${t('tokenSourceEnv')} (${source})`

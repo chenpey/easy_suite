@@ -14,7 +14,6 @@ test('apply registers its lifecycle cleanup before the first await and survives 
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}`
-  const missingToken = join(tmpdir(), `dsh-cf-missing-${process.pid}-${Date.now()}.token`)
 
   const disposers = []
   const ctx = {
@@ -39,14 +38,13 @@ test('apply registers its lifecycle cleanup before the first await and survives 
       audience: 'aud-1',
       allowedIdentities: ['you@example.com'],
       tunnelMode: 'token',
-      tunnelTokenFile: missingToken,
       tunnelId: '',
       credentialsFile: '',
       cloudflaredPath: '',
       clockSkewSeconds: 30,
     })
     assert.equal(disposers.length, 1, 'lifecycle cleanup must exist before the first await')
-    await assert.rejects(pending, /tunnelTokenFile|未配置 Tunnel Token/)
+    await assert.rejects(pending, /未配置 Tunnel Token/)
     await disposers[0]()
   } finally {
     globalThis.fetch = originalFetch
@@ -96,7 +94,6 @@ test('a failed mkdtemp does not attempt to clean an undefined temp directory', a
       audience: 'aud-1',
       allowedIdentities: ['you@example.com'],
       tunnelMode: 'token',
-      tunnelTokenFile: '',
       tunnelId: '',
       credentialsFile: '',
       cloudflaredPath: '',
@@ -137,7 +134,6 @@ test('a 200 probe response refuses activation instead of exposing the tunnel', a
       audience: 'aud-1',
       allowedIdentities: [],
       tunnelMode: 'token',
-      tunnelTokenFile: '',
       tunnelId: '',
       credentialsFile: '',
       cloudflaredPath: '',
@@ -166,7 +162,6 @@ test('apply refuses non-http listeners and untrusted host probes', async () => {
     audience: 'aud-1',
     allowedIdentities: [],
     tunnelMode: 'token',
-    tunnelTokenFile: '',
     tunnelId: '',
     credentialsFile: '',
     cloudflaredPath: '',
@@ -187,7 +182,6 @@ test('apply refuses non-http listeners and untrusted host probes', async () => {
       audience: 'aud-1',
       allowedIdentities: [],
       tunnelMode: 'token',
-      tunnelTokenFile: '',
       tunnelId: '',
       credentialsFile: '',
       cloudflaredPath: '',
@@ -257,7 +251,6 @@ test('local mode writes config.yml 0600 inside a 0700 temporary directory', asyn
       audience: 'aud-1',
       allowedIdentities: ['you@example.com'],
       tunnelMode: 'local',
-      tunnelTokenFile: '',
       tunnelId,
       credentialsFile,
       cloudflaredPath: '',
@@ -341,7 +334,6 @@ test('unload during the local config write still removes the temporary directory
       audience: 'aud-1',
       allowedIdentities: ['you@example.com'],
       tunnelMode: 'local',
-      tunnelTokenFile: '',
       tunnelId: '11111111-2222-3333-4444-555555555555',
       credentialsFile,
       cloudflaredPath: '',

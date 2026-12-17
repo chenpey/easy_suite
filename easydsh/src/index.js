@@ -10,7 +10,7 @@ import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
 import { CloudflaredSupervisor, buildIngressConfig } from './cloudflared.js'
 import { isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
 import { errorMessage } from './errors.js'
-import { assertReadableRegularFile, readTunnelTokenFile } from './files.js'
+import { assertReadableRegularFile } from './files.js'
 import { PeerStore } from './peers.js'
 import { probeTrustedHost } from './trust-probe.js'
 
@@ -29,8 +29,6 @@ export const Config = z.object({
     .description('可选：允许的身份（完整邮箱、@域名或 sub:<subject>）。留空时接受该 Access 应用允许的全部登录用户。'),
   tunnelMode: z.union(['token', 'local']).default('token')
     .description('token：控制台创建的 Tunnel + Tunnel Token；local：插件生成 ingress 配置并指向 DSH 实际监听地址。'),
-  tunnelTokenFile: z.string().default('')
-    .description('可选（旧方式）：保存 Tunnel token 的文件路径（绝对路径，普通文件 ≤64 KiB，权限 0600）；一般请改用设置页保存的 Tunnel Token。'),
   tunnelId: z.string().default('')
     .description('local 模式必填：cloudflared Tunnel 的 UUID 或名称。'),
   credentialsFile: z.string().default('')
@@ -193,7 +191,7 @@ export async function apply(ctx, rawConfig) {
   if (probe.verdict === 'untrusted') {
     throw new Error(
       `cloudflare-remote: DSH 尚未接受公网主机名 ${config.publicHostname}（Host 校验返回 403）。`
-      + `请用 --trusted-host ${config.publicHostname} 启动 dsh（web profile），或在该 profile 的 cordis.patch.yml 给 connection 行设置 trustedHosts 后重启。未启动 Provider 与隧道。`,
+      + `请在插件设置页重新保存并启用（会自动写入 trustedHosts），或使用 --trusted-host ${config.publicHostname} 启动 dsh。未启动 Provider 与隧道。`,
     )
   }
   if (probe.verdict === 'unknown') {
@@ -225,23 +223,10 @@ export async function apply(ctx, rawConfig) {
       throw new Error('cloudflare-remote: 读取 Tunnel Token 失败（DSH Credentials）', { cause: error })
     }
     if (disposed) return
-    if (credentialToken !== '') {
-      token = credentialToken
-    } else if (config.tunnelTokenFile !== '') {
-      try {
-        token = (await readTunnelTokenFile(config.tunnelTokenFile, {
-          onInsecurePermissions: (mode) => logger?.warn?.(
-            `cloudflare-remote: tunnelTokenFile 权限过宽（${(mode & 0o777).toString(8).padStart(3, '0')}），建议 chmod 600`,
-          ),
-        })).trim()
-      } catch (error) {
-        throw new Error(`cloudflare-remote: 无法读取 tunnelTokenFile（${config.tunnelTokenFile}）`, { cause: error })
-      }
-      if (disposed) return
-      if (token === '') throw new Error('cloudflare-remote: tunnelTokenFile 内容为空')
-    } else {
-      throw new Error('cloudflare-remote: 未配置 Tunnel Token。请在插件设置页填写并保存 Tunnel Token（DSH Credentials），或设置 tunnelTokenFile。')
+    if (credentialToken === '') {
+      throw new Error('cloudflare-remote: 未配置 Tunnel Token。请在插件设置页填写并保存 Tunnel Token（DSH Credentials）。')
     }
+    token = credentialToken
   } else {
     try {
       await assertReadableRegularFile(config.credentialsFile)

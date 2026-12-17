@@ -9,10 +9,8 @@
  * the tunnel.
  */
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
 import {
   CLOUDFLARE_API_TOKEN_REF,
-  expandHome,
   MAX_CLOCK_SKEW_SECONDS,
   normalizeConfig,
   normalizePublicHostname,
@@ -20,7 +18,6 @@ import {
 } from './config.js'
 import { CloudflareApiError, createCloudflareClient, provisionCloudflare } from './cloudflare-api.js'
 import { errorMessage } from './errors.js'
-import { readTunnelTokenFile } from './files.js'
 
 export const name = 'cloudflare-remote-admin'
 export const inject = ['webServer', 'configEditor', 'credentials']
@@ -204,17 +201,6 @@ function findEntries(ctx) {
   return { main, connection }
 }
 
-async function readableNonEmptyFile(path) {
-  if (typeof path !== 'string' || path.trim() === '') return false
-  const expanded = expandHome(path.trim())
-  if (!isAbsolute(expanded)) return false
-  try {
-    return (await readTunnelTokenFile(expanded)).trim() !== ''
-  } catch {
-    return false
-  }
-}
-
 function sourceFromDescribe(info) {
   if (info?.configured !== true) return null
   if (info.source === 'file') return 'stored'
@@ -224,10 +210,9 @@ function sourceFromDescribe(info) {
 /**
  * Read whether a Tunnel token is available and where it comes from.
  * @param credentials - DSH credentials service.
- * @param tunnelTokenFile - optional legacy token file path.
- * @returns tokenSource: stored/env/project-env/user-env/token-file/null.
+ * @returns tokenSource: stored/env/project-env/user-env/null.
  */
-export async function getTokenState(credentials, tunnelTokenFile = '') {
+export async function getTokenState(credentials) {
   let info
   try {
     info = await credentials.describe(TUNNEL_TOKEN_REF)
@@ -235,9 +220,9 @@ export async function getTokenState(credentials, tunnelTokenFile = '') {
     throw new AdminError(`读取 DSH Credentials 失败：${errorMessage(error)}`, 500, 'credentials-error')
   }
   const described = sourceFromDescribe(info)
-  if (described !== null) return { tokenConfigured: true, tokenSource: described }
-  const fileOk = await readableNonEmptyFile(tunnelTokenFile)
-  return fileOk ? { tokenConfigured: true, tokenSource: 'token-file' } : { tokenConfigured: false, tokenSource: null }
+  return described !== null
+    ? { tokenConfigured: true, tokenSource: described }
+    : { tokenConfigured: false, tokenSource: null }
 }
 
 async function getApiTokenState(credentials, { strict = false } = {}) {
@@ -260,7 +245,7 @@ async function describeState(ctx, headers) {
   if (main === undefined) throw new AdminError('找不到 cloudflare-remote 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
   const effective = entryConfig(main)
   const config = projectConfig(effective)
-  const token = await getTokenState(ctx.credentials, typeof effective.tunnelTokenFile === 'string' ? effective.tunnelTokenFile : '')
+  const token = await getTokenState(ctx.credentials)
   const apiTokenState = await getApiTokenState(ctx.credentials)
   const trusted = effectiveTrustedHosts(connection)
   const hostTrusted = isPublicHostTrusted(trusted, config.publicHostname)
@@ -366,7 +351,7 @@ async function prepareSavePlan(ctx, headers, body) {
 
   let tokenState
   try {
-    tokenState = await getTokenState(ctx.credentials, typeof effective.tunnelTokenFile === 'string' ? effective.tunnelTokenFile : '')
+    tokenState = await getTokenState(ctx.credentials)
   } catch (error) {
     if (error instanceof AdminError) throw error
     throw new AdminError(`读取 DSH Credentials 失败：${errorMessage(error)}`, 500, 'credentials-error')
@@ -380,9 +365,6 @@ async function prepareSavePlan(ctx, headers, body) {
     normalized = normalizeConfig({
       ...current,
       ...patch,
-      // The form does not edit this legacy fallback, but the preflight must
-      // know whether a token file can still supply the token after a clear.
-      tunnelTokenFile: typeof effective.tunnelTokenFile === 'string' ? effective.tunnelTokenFile : '',
     })
   } catch (error) {
     throw new AdminError(errorMessage(error), 400, 'invalid-config')
@@ -394,12 +376,9 @@ async function prepareSavePlan(ctx, headers, body) {
     patch.teamDomain = normalized.issuer
   }
   if (normalized !== undefined && normalized.tunnelMode === 'token') {
-    let available = tokenAction === 'set' ? true : tokenAction === 'clear' ? false : tokenState.tokenConfigured
+    const available = tokenAction === 'set' ? true : tokenAction === 'clear' ? false : tokenState.tokenConfigured
     if (!available) {
-      available = await readableNonEmptyFile(normalized.tunnelTokenFile)
-      if (!available) {
-        throw new AdminError('Tunnel Token 不可用：请在设置页填写并保存 Tunnel Token，或先在 tunnelTokenFile 提供可读的非空文件。', 400, 'token-missing')
-      }
+      throw new AdminError('Tunnel Token 不可用：请在设置页填写并保存 Tunnel Token。', 400, 'token-missing')
     }
   }
 

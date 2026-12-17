@@ -1,9 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { projectConfig, saveConfig } from '../src/admin.js'
+import { saveConfig } from '../src/admin.js'
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -39,7 +36,6 @@ function makeHarness(options = {}) {
     credentialsFile: '',
     cloudflaredPath: '/fake/cloudflared',
     clockSkewSeconds: 0,
-    tunnelTokenFile: '',
     credentialRevision: '',
     ...(options.mainConfig ?? {}),
   }
@@ -137,26 +133,18 @@ test('a pasted public URL and bare team name are saved in canonical form and aut
   assert.equal(h.connectionEntry.fiber.effectiveConfig.trustedHosts.includes('dsh.example.test'), true)
 })
 
-test('a legacy tunnelTokenFile remains a valid token source when clearing a stored token while enabled', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-cf-save-'))
-  try {
-    const tokenFile = join(dir, 'token')
-    await writeFile(tokenFile, 'token-from-legacy-file\n')
-    const host = 'dsh.example.test'
-    const h = makeHarness({
-      stored: 'legacy-stored-token',
-      trustedHosts: [host],
-      mainConfig: { enabled: true, publicHostname: host, tunnelMode: 'token', tunnelTokenFile: tokenFile },
-    })
-    const result = await saveConfig(h.ctx, headers, { config: { ...projectConfig(h.mainEntry.fiber.effectiveConfig), allowedIdentities: ['alice@example.test'] }, clearTunnelToken: true })
-    assert.equal(result.ok, true)
-    assert.equal(result.tokenSource, 'token-file')
-    assert.equal(result.tokenConfigured, true)
-    assert.equal(h.stored, undefined)
-    assert.equal(h.mainEntry.fiber.effectiveConfig.tunnelTokenFile, tokenFile)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+test('clearing a stored token while enabled is rejected with token-missing', async () => {
+  const host = 'dsh.example.test'
+  const h = makeHarness({
+    stored: 'stored-token',
+    trustedHosts: [host],
+    mainConfig: { enabled: true, publicHostname: host, tunnelMode: 'token' },
+  })
+  await assert.rejects(
+    saveConfig(h.ctx, headers, { config: uiConfig({ publicHostname: host }), clearTunnelToken: true }),
+    (error) => error.statusCode === 400 && error.code === 'token-missing',
+  )
+  assert.equal(h.stored, 'stored-token')
 })
 
 test('tokenAction none with no credential change does not touch credentials on a failed main apply', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-cloudflare-remote",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access: verify the Access JWT as a DSH owner session and manage a local cloudflared process.",
   "license": "MIT",
   "type": "module",
