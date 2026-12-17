@@ -35,6 +35,7 @@ github:chenpey/easy_suite#main&path:/easydsh
 - **幂等复用**：已有的同主机名 Access 应用（保持原策略不变）、同名云端管理 Tunnel 与指向该 Tunnel 的 CNAME 会直接复用；同名 DNS 指向其他目标时会报错中止，不覆盖现有记录。
 - **默认放行策略**：新建 Access 应用时，自动读取 Cloudflare 账号邮箱创建 Allow 策略；已有应用不会同步修改策略。
 - **凭据存储**：在设置页粘贴的 API Token 与自动生成的 Tunnel Token 均保存在 DSH Credentials（ref `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_TUNNEL_TOKEN`，不写入明文配置）。
+- **无需重复保存**：点击 **自动配置并启用** 成功后即已保存并启用远程访问，无需再点页面底部的 **保存**；该按钮用于提交之后的手动修改，例如取消勾选「启用远程访问」并保存以暂停，或重新勾选并保存以恢复。
 
 完成后访问 `https://<公网主机名>`，经 Cloudflare Access 登录即可进入 DSH：登录成功回跳时页面会自动刷新一次，无需手动操作；若仍停在 `forbidden`，刷新一次页面即可。
 

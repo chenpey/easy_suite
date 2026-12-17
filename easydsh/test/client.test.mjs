@@ -266,6 +266,16 @@ test('save on an enabled but not-yet-configured page runs one-click setup instea
   assert.equal(calls[0].body.config.enabled, true)
 })
 
+test('the save button has an explanation that one-click setup already saved the settings', async () => {
+  const page = await mountSettings(serverState())
+  const hint = findElement(page.tree, (node) => node.props?.id === 'cfr-save-hint')
+  assert.ok(hint, 'the settings page renders the save hint')
+  assert.equal(hint.props.children, 'saveHint')
+  const saveButton = findElement(page.tree, (node) => node.type === 'button' && node.props.children === 'save')
+  assert.ok(saveButton, 'the settings page renders a save button')
+  assert.equal(saveButton.props['aria-describedby'], 'cfr-save-hint')
+})
+
 test('save with an empty token still reaches one-click setup so the server can report the missing token', async () => {
   const page = await mountSettings(serverState())
   await page.setEnabled(true)

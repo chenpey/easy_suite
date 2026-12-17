@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
       save: '保存',
       saving: '保存中…',
       saved: '已保存，插件已重新加载。',
+      saveHint: '「保存」用于提交后续的手动修改（例如取消勾选「启用远程访问」）；「自动配置并启用」成功后已自动保存，无需再点。',
       tokenCleared: '已清除保存在 DSH Credentials 中的 Tunnel Token。',
       apiTokenCleared: '已清除保存在 DSH Credentials 中的 Cloudflare API Token。',
       clearApiToken: '清除已保存的 API Token',
@@ -34,15 +35,15 @@ window.__ModuleLoader__.load({
       guideStep3: '打开公网主机名，用 Cloudflare Access 登录后即可进入 DSH。',
       guideLink: '打开《前置准备手册》',
       sectionAuto: '一键配置',
-      autoIntro: '只需公网主机名和 Cloudflare API Token。点一下，插件会在 Cloudflare 创建或复用 Access 应用、Tunnel 与 DNS 记录，并自动保存启用。',
+      autoIntro: '只需公网主机名和 Cloudflare API Token。点一下，插件会在 Cloudflare 创建或复用 Access 应用、Tunnel 与 DNS 记录，并自动保存、启用，无需再点底部的「保存」。',
       apiToken: 'Cloudflare API Token',
       apiTokenHint: '在 Cloudflare 控制台创建，所需权限见《前置准备手册》。保存或自动配置时存入 DSH Credentials。',
       apiTokenPlaceholderEmpty: '粘贴 Cloudflare API Token',
       apiTokenPlaceholderKeep: '已保存；留空则继续使用',
       provision: '自动配置并启用',
       provisioning: '正在配置 Cloudflare…',
-      provisioned: '已自动配置 Cloudflare，并保存、启用了远程访问。',
-      provisionedReused: '已自动配置 Cloudflare，并保存、启用了远程访问。已有的 Access 应用保留其现有策略；如果登录被拒绝，请在 Cloudflare 确认该应用的 Access policy。',
+      provisioned: '已自动配置 Cloudflare，并保存、启用了远程访问，无需再点「保存」。',
+      provisionedReused: '已自动配置 Cloudflare，并保存、启用了远程访问，无需再点「保存」。已有的 Access 应用保留其现有策略；如果登录被拒绝，请在 Cloudflare 确认该应用的 Access policy。',
       provisionedOwnerEmail: 'Allow 策略已放行 Cloudflare 账号邮箱：',
       provisionTokenFailed: 'Cloudflare 已配置并启用，但 API Token 未能保存到 DSH Credentials。输入框已保留 Token，请直接点「保存」再试一次。',
       provisionFailed: '自动配置失败',
@@ -67,6 +68,7 @@ window.__ModuleLoader__.load({
       save: 'Save',
       saving: 'Saving…',
       saved: 'Saved. The plugin has reloaded.',
+      saveHint: 'Save submits later manual changes (for example, clearing “Enable remote access”). One-click setup already saves and enables remote access, so no extra Save is needed after it succeeds.',
       tokenCleared: 'Cleared the Tunnel token stored in DSH Credentials.',
       apiTokenCleared: 'Cleared the Cloudflare API Token stored in DSH Credentials.',
       clearApiToken: 'Clear saved API token',
@@ -81,15 +83,15 @@ window.__ModuleLoader__.load({
       guideStep3: 'Open the public hostname, sign in through Cloudflare Access, and you are in DSH.',
       guideLink: 'Open the preparation guide',
       sectionAuto: 'One-click setup',
-      autoIntro: 'Only a public hostname and a Cloudflare API Token are needed. One click finds or creates the Access application, Tunnel and DNS record in Cloudflare, then saves and enables the plugin.',
+      autoIntro: 'Only a public hostname and a Cloudflare API Token are needed. One click finds or creates the Access application, Tunnel and DNS record in Cloudflare, then saves and enables the plugin. No extra Save is needed.',
       apiToken: 'Cloudflare API Token',
       apiTokenHint: 'Create it in the Cloudflare dashboard; required permissions are in the preparation guide. It is stored in DSH Credentials when you save or press “Configure and enable”.',
       apiTokenPlaceholderEmpty: 'Paste your Cloudflare API Token',
       apiTokenPlaceholderKeep: 'Saved; leave blank to keep using it',
       provision: 'Configure and enable',
       provisioning: 'Configuring Cloudflare…',
-      provisioned: 'Cloudflare is configured; remote access is saved and enabled.',
-      provisionedReused: 'Cloudflare is configured and remote access is saved and enabled. An existing Access application keeps its current policies; if sign-in is refused, check its Access policy in Cloudflare.',
+      provisioned: 'Cloudflare is configured; remote access is saved and enabled. No extra Save is needed.',
+      provisionedReused: 'Cloudflare is configured and remote access is saved and enabled; no extra Save is needed. An existing Access application keeps its current policies; if sign-in is refused, check its Access policy in Cloudflare.',
       provisionedOwnerEmail: 'The Allow policy grants the Cloudflare account email:',
       provisionTokenFailed: 'Cloudflare is configured and enabled, but the API Token could not be saved to DSH Credentials. The token is still in the input; press “Save” to try storing it again.',
       provisionFailed: 'Automatic setup failed',
@@ -128,6 +130,7 @@ window.__ModuleLoader__.load({
 .cfr-button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .cfr-button-secondary { background: transparent; border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary); }
 .cfr-notice { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.cfr-save-block { display: flex; flex-direction: column; gap: 8px; }
 .cfr-notice-error { color: var(--dsw-alias-state-error-primary); }
 .cfr-notice-ok { color: var(--dsw-alias-state-success-primary); }
 .cfr-readonly { margin: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -588,21 +591,25 @@ window.__ModuleLoader__.load({
             dirty ? h('p', { className: 'cfr-hint' }, t('clearTokenDirty')) : null,
           )
           : null,
-        h('div', { className: 'cfr-actions' },
-          dirty && !readOnly
-            ? h('button', {
+        h('div', { className: 'cfr-save-block' },
+          h('div', { className: 'cfr-actions' },
+            dirty && !readOnly
+              ? h('button', {
+                type: 'button',
+                className: 'cfr-button cfr-button-secondary',
+                disabled: disabled || saving,
+                onClick: resetForm,
+              }, t('resetForm'))
+              : null,
+            h('button', {
               type: 'button',
-              className: 'cfr-button cfr-button-secondary',
+              className: 'cfr-button',
               disabled: disabled || saving,
-              onClick: resetForm,
-            }, t('resetForm'))
-            : null,
-          h('button', {
-            type: 'button',
-            className: 'cfr-button',
-            disabled: disabled || saving,
-            onClick: save,
-          }, saving ? t('saving') : t('save')),
+              'aria-describedby': 'cfr-save-hint',
+              onClick: save,
+            }, saving ? t('saving') : t('save')),
+          ),
+          h('p', { className: 'cfr-hint', id: 'cfr-save-hint' }, t('saveHint')),
         ),
         noticeNode,
       )
