@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
-import { CloudflaredSupervisor, buildIngressConfig } from './cloudflared.js'
+import { CloudflaredSupervisor, buildIngressConfig, resolveCloudflaredExecutable } from './cloudflared.js'
 import { isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
 import { errorMessage } from './errors.js'
 import { assertReadableRegularFile } from './files.js'
@@ -224,7 +224,7 @@ export async function apply(ctx, rawConfig) {
     }
     if (disposed) return
     if (credentialToken === '') {
-      throw new Error('cloudflare-remote: 未配置 Tunnel Token。请在插件设置页填写并保存 Tunnel Token（DSH Credentials）。')
+      throw new Error('cloudflare-remote: 未配置 Tunnel Token（DSH Credentials）。请在插件设置页点击「自动配置并启用」重新生成。')
     }
     token = credentialToken
   } else {
@@ -237,11 +237,11 @@ export async function apply(ctx, rawConfig) {
   }
 
   try {
-    await ctx.subprocess.resolveExecutable(config.cloudflaredPath || 'cloudflared')
+    await resolveCloudflaredExecutable(ctx.subprocess, config.cloudflaredPath)
   } catch (error) {
     throw new Error(
       'cloudflare-remote: 找不到 cloudflared 可执行文件。请安装 cloudflared（如 brew install cloudflared），'
-      + '或设置 cloudflaredPath（常见位置：/opt/homebrew/bin/cloudflared、/usr/local/bin/cloudflared）。',
+      + '并确认其在 PATH 或常见安装位置（/opt/homebrew/bin/cloudflared、/usr/local/bin/cloudflared）。',
       { cause: error },
     )
   }

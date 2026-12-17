@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.4.3 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-cloudflare-remote 0.5.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
 import { promises as fs3 } from "node:fs";
@@ -1237,6 +1237,19 @@ function buildChildEnv(ambient = process.env, { token } = {}) {
   if (token !== void 0) env.TUNNEL_TOKEN = token;
   return env;
 }
+var CLOUDFLARED_FALLBACK_PATHS = ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"];
+async function resolveCloudflaredExecutable(subprocess, configuredPath = "") {
+  if (configuredPath !== "") return subprocess.resolveExecutable(configuredPath);
+  let firstError;
+  for (const candidate of ["cloudflared", ...CLOUDFLARED_FALLBACK_PATHS]) {
+    try {
+      return await subprocess.resolveExecutable(candidate);
+    } catch (error) {
+      if (firstError === void 0) firstError = error;
+    }
+  }
+  throw firstError;
+}
 async function waitForExit(handle, timeoutMs) {
   try {
     return await handle.waitForExit(AbortSignal.timeout(timeoutMs));
@@ -1339,7 +1352,7 @@ var CloudflaredSupervisor = class {
     if (this.#stopped) return;
     let executable;
     try {
-      executable = await this.#subprocess.resolveExecutable(this.#config.cloudflaredPath || "cloudflared");
+      executable = await resolveCloudflaredExecutable(this.#subprocess, this.#config.cloudflaredPath);
     } catch (error) {
       if (this.#stopped) return;
       this.#logger?.warn?.("cloudflare-remote: \u627E\u4E0D\u5230\u53EF\u6267\u884C\u7684 cloudflared", error);
@@ -2058,7 +2071,7 @@ async function apply(ctx, rawConfig) {
     }
     if (disposed) return;
     if (credentialToken === "") {
-      throw new Error("cloudflare-remote: \u672A\u914D\u7F6E Tunnel Token\u3002\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u9875\u586B\u5199\u5E76\u4FDD\u5B58 Tunnel Token\uFF08DSH Credentials\uFF09\u3002");
+      throw new Error("cloudflare-remote: \u672A\u914D\u7F6E Tunnel Token\uFF08DSH Credentials\uFF09\u3002\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u9875\u70B9\u51FB\u300C\u81EA\u52A8\u914D\u7F6E\u5E76\u542F\u7528\u300D\u91CD\u65B0\u751F\u6210\u3002");
     }
     token = credentialToken;
   } else {
@@ -2070,10 +2083,10 @@ async function apply(ctx, rawConfig) {
     if (disposed) return;
   }
   try {
-    await ctx.subprocess.resolveExecutable(config.cloudflaredPath || "cloudflared");
+    await resolveCloudflaredExecutable(ctx.subprocess, config.cloudflaredPath);
   } catch (error) {
     throw new Error(
-      "cloudflare-remote: \u627E\u4E0D\u5230 cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u3002\u8BF7\u5B89\u88C5 cloudflared\uFF08\u5982 brew install cloudflared\uFF09\uFF0C\u6216\u8BBE\u7F6E cloudflaredPath\uFF08\u5E38\u89C1\u4F4D\u7F6E\uFF1A/opt/homebrew/bin/cloudflared\u3001/usr/local/bin/cloudflared\uFF09\u3002",
+      "cloudflare-remote: \u627E\u4E0D\u5230 cloudflared \u53EF\u6267\u884C\u6587\u4EF6\u3002\u8BF7\u5B89\u88C5 cloudflared\uFF08\u5982 brew install cloudflared\uFF09\uFF0C\u5E76\u786E\u8BA4\u5176\u5728 PATH \u6216\u5E38\u89C1\u5B89\u88C5\u4F4D\u7F6E\uFF08/opt/homebrew/bin/cloudflared\u3001/usr/local/bin/cloudflared\uFF09\u3002",
       { cause: error }
     );
   }

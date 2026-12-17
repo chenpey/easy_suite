@@ -138,7 +138,7 @@ export function createCloudflareClient({
     const email = typeof payload.result?.email === 'string' ? payload.result.email.trim() : ''
     if (email === '' || !email.includes('@')) {
       throw new CloudflareApiError(
-        '无法读取当前账号邮箱（需要 User Details Read 权限）。请在高级选项「允许的身份」里填写邮箱，或给 Token 增加该权限。',
+        '无法读取当前账号邮箱（需要 User Details Read 权限）。请给 Cloudflare API Token 增加该权限后重试。',
         { code: 'email-unavailable' },
       )
     }
@@ -394,7 +394,7 @@ export function accessIncludeRules(identities) {
     if (value === '') continue
     if (/^sub:/i.test(value)) {
       throw new CloudflareApiError(
-        '自动创建的 Access 策略支持完整邮箱和 @域名；请在「高级选项 → 允许的身份」里移除 sub: 项，或手动配置 Access 策略。',
+        '自动创建的 Access 策略仅支持完整邮箱和 @域名，当前配置包含 sub: 项。',
         { code: 'unsupported-identity' },
       )
     }

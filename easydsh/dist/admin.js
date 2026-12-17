@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.4.3 | MIT */
+/* dsh-cloudflare-remote 0.5.0 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
@@ -325,7 +325,7 @@ function createCloudflareClient({
     const email = typeof payload.result?.email === "string" ? payload.result.email.trim() : "";
     if (email === "" || !email.includes("@")) {
       throw new CloudflareApiError(
-        "\u65E0\u6CD5\u8BFB\u53D6\u5F53\u524D\u8D26\u53F7\u90AE\u7BB1\uFF08\u9700\u8981 User Details Read \u6743\u9650\uFF09\u3002\u8BF7\u5728\u9AD8\u7EA7\u9009\u9879\u300C\u5141\u8BB8\u7684\u8EAB\u4EFD\u300D\u91CC\u586B\u5199\u90AE\u7BB1\uFF0C\u6216\u7ED9 Token \u589E\u52A0\u8BE5\u6743\u9650\u3002",
+        "\u65E0\u6CD5\u8BFB\u53D6\u5F53\u524D\u8D26\u53F7\u90AE\u7BB1\uFF08\u9700\u8981 User Details Read \u6743\u9650\uFF09\u3002\u8BF7\u7ED9 Cloudflare API Token \u589E\u52A0\u8BE5\u6743\u9650\u540E\u91CD\u8BD5\u3002",
         { code: "email-unavailable" }
       );
     }
@@ -559,7 +559,7 @@ function accessIncludeRules(identities) {
     if (value === "") continue;
     if (/^sub:/i.test(value)) {
       throw new CloudflareApiError(
-        "\u81EA\u52A8\u521B\u5EFA\u7684 Access \u7B56\u7565\u652F\u6301\u5B8C\u6574\u90AE\u7BB1\u548C @\u57DF\u540D\uFF1B\u8BF7\u5728\u300C\u9AD8\u7EA7\u9009\u9879 \u2192 \u5141\u8BB8\u7684\u8EAB\u4EFD\u300D\u91CC\u79FB\u9664 sub: \u9879\uFF0C\u6216\u624B\u52A8\u914D\u7F6E Access \u7B56\u7565\u3002",
+        "\u81EA\u52A8\u521B\u5EFA\u7684 Access \u7B56\u7565\u4EC5\u652F\u6301\u5B8C\u6574\u90AE\u7BB1\u548C @\u57DF\u540D\uFF0C\u5F53\u524D\u914D\u7F6E\u5305\u542B sub: \u9879\u3002",
         { code: "unsupported-identity" }
       );
     }

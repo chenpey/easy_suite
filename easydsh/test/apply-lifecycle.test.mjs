@@ -256,6 +256,9 @@ test('local mode writes config.yml 0600 inside a 0700 temporary directory', asyn
       cloudflaredPath: '',
       clockSkewSeconds: 30,
     })
+    for (let i = 0; i < 100 && captured === undefined; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     assert.ok(captured)
     const configPath = captured.argv[captured.argv.indexOf('--config') + 1]
     const configStat = await fs.stat(configPath)

@@ -14,7 +14,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.4.3` |
+| [EasyDSH](easydsh/) | `0.5.0` |
 <!-- versions:end -->
 
 ## 项目目录
@@ -73,7 +73,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 DSH（DeepSeek Harness）插件，通过 Cloudflare Tunnel + Cloudflare Access 将本机 DSH Web UI 发布到固定公网域名。
 
-- **核心能力**：设置页一键配置 Cloudflare（Access 应用与 Allow 策略、Tunnel 及 ingress、DNS CNAME）、在 DSH 进程内校验 Access JWT 并签发 `owner` 会话、托管本机 `cloudflared`（`token` / `local` 模式）、凭据存入 DSH Credentials 不落盘明文配置、公网访问设置页只读保护及按身份/时钟偏差的高级选项。
+- **核心能力**：设置页一键配置 Cloudflare（Access 应用与 Allow 策略、Tunnel 及 ingress、DNS CNAME）、在 DSH 进程内校验 Access JWT 并签发 `owner` 会话、托管本机 `cloudflared`、凭据存入 DSH Credentials 不落盘明文配置、公网访问设置页只读保护。
 - **技术栈**：JavaScript（Node.js ≥ 22.19）、DSH 0.3.x 插件、Cloudflare Tunnel、Cloudflare Access、esbuild。
 - **安装与运行**：在 DSH **Plugins** 页面粘贴 `github:chenpey/easy_suite#main&path:/easydsh` 安装并完成配置；本地开发执行 `pnpm install && pnpm build && pnpm test`。
 

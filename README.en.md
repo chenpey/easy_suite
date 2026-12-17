@@ -14,7 +14,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.4.3` |
+| [EasyDSH](easydsh/) | `0.5.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -73,7 +73,7 @@ See [EasyGSync README](easygsync/README.md) for details.
 
 A plugin for DSH (DeepSeek Harness) that publishes the local DSH Web UI on a stable public hostname through Cloudflare Tunnel + Cloudflare Access.
 
-- **Key Capabilities**: One-click Cloudflare setup from the settings page (Access application and Allow policy, Tunnel and ingress, DNS CNAME), Access JWT verification inside the DSH process issuing an `owner` session, managed local `cloudflared` (`token` / `local` modes), credentials kept in DSH Credentials instead of plaintext config, read-only settings page when accessed publicly, and advanced options for allowed identities and clock skew.
+- **Key Capabilities**: One-click Cloudflare setup from the settings page (Access application and Allow policy, Tunnel and ingress, DNS CNAME), Access JWT verification inside the DSH process issuing an `owner` session, managed local `cloudflared`, credentials kept in DSH Credentials instead of plaintext config, and a read-only settings page when accessed publicly.
 - **Tech Stack**: JavaScript (Node.js ≥ 22.19), DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access, esbuild.
 - **Install & Run**: Paste `github:chenpey/easy_suite#main&path:/easydsh` on the DSH **Plugins** page to install and configure it; for local development run `pnpm install && pnpm build && pnpm test`.
 

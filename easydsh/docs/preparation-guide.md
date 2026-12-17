@@ -1,6 +1,6 @@
 # 前置准备手册
 
-使用 **一键配置** 开启 EasyDSH 远程访问前，只需准备 3 件事：Cloudflare 托管的域名、一个最小权限的自定义 API Token、以及本机环境（DSH 0.3.x 与 `cloudflared`）。不使用 API Token 时可直接按 [README 手动配置](../README.md#手动配置可选) 操作。
+使用 **一键配置** 开启 EasyDSH 远程访问前，只需准备 3 件事：Cloudflare 托管的域名、一个最小权限的自定义 API Token、以及本机环境（DSH 0.3.x 与 `cloudflared`）。
 
 ## 1. 域名与 Zero Trust
 
@@ -53,6 +53,6 @@
 cloudflared --version
 ```
 
-**找不到可执行文件时**：插件默认从 `PATH` 查找 `cloudflared`。macOS 桌面启动的 DSH 进程 `PATH` 通常不含 Homebrew 目录，可在设置页 **高级选项 → cloudflared 路径** 填入绝对路径（Apple Silicon 常见为 `/opt/homebrew/bin/cloudflared`，Intel 为 `/usr/local/bin/cloudflared`）；其他平台同样可填入 `cloudflared` 可执行文件的完整路径。
+**找不到可执行文件时**：插件会先从 `PATH` 查找 `cloudflared`，再检查 macOS 常见安装位置 `/opt/homebrew/bin/cloudflared` 与 `/usr/local/bin/cloudflared`。仍找不到时请确认已按上表安装成功。
 
-准备就绪后，回到 [README 一键配置](../README.md#一键配置推荐) 安装插件并点击 **自动配置并启用**。
+准备就绪后，回到 [README 一键配置](../README.md#一键配置) 安装插件并点击 **自动配置并启用**。

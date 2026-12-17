@@ -52,4 +52,27 @@ test('client inline zh/en dictionaries stay key-for-key aligned', async () => {
   assert.ok(zhKeys.length > 0)
   assert.equal(source.includes('innerHTML'), false)
   assert.equal(source.includes('dangerouslySetInnerHTML'), false)
+  for (const key of [
+    'manualGuideLink',
+    'advancedSummary',
+    'teamDomain',
+    'audience',
+    'allowedIdentities',
+    'tunnelMode',
+    'tunnelToken',
+    'tunnelId',
+    'credentialsFile',
+    'cloudflaredPath',
+    'clockSkewSeconds',
+  ]) {
+    assert.equal(Object.hasOwn(dictionaries.zh, key), false, `${key} is no longer exposed`)
+    assert.equal(Object.hasOwn(dictionaries.en, key), false, `${key} is no longer exposed`)
+  }
+  assert.equal(source.includes('GUIDE_URL'), false)
+  assert.ok(source.includes("id: 'cfr-public-hostname'"))
+  assert.ok(source.includes("id: 'cfr-api-token'"))
+  assert.ok(source.includes("id: 'cfr-enabled'"))
+  for (const id of ['cfr-team-domain', 'cfr-audience', 'cfr-tunnel-token', 'cfr-identities', 'cfr-tunnel-mode', 'cfr-cloudflared-path', 'cfr-clock-skew']) {
+    assert.equal(source.includes(id), false, `${id} is no longer rendered`)
+  }
 })

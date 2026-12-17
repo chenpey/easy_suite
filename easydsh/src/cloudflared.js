@@ -70,6 +70,26 @@ export function buildChildEnv(ambient = process.env, { token } = {}) {
   return env
 }
 
+const CLOUDFLARED_FALLBACK_PATHS = ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared']
+
+/**
+ * Resolve the cloudflared executable. An explicit legacy path wins; otherwise
+ * PATH lookup is followed by the common macOS install locations, since a
+ * desktop-launched DSH process often has a restricted PATH.
+ */
+export async function resolveCloudflaredExecutable(subprocess, configuredPath = '') {
+  if (configuredPath !== '') return subprocess.resolveExecutable(configuredPath)
+  let firstError
+  for (const candidate of ['cloudflared', ...CLOUDFLARED_FALLBACK_PATHS]) {
+    try {
+      return await subprocess.resolveExecutable(candidate)
+    } catch (error) {
+      if (firstError === undefined) firstError = error
+    }
+  }
+  throw firstError
+}
+
 async function waitForExit(handle, timeoutMs) {
   try {
     return await handle.waitForExit(AbortSignal.timeout(timeoutMs))
@@ -184,7 +204,7 @@ export class CloudflaredSupervisor {
     if (this.#stopped) return
     let executable
     try {
-      executable = await this.#subprocess.resolveExecutable(this.#config.cloudflaredPath || 'cloudflared')
+      executable = await resolveCloudflaredExecutable(this.#subprocess, this.#config.cloudflaredPath)
     } catch (error) {
       if (this.#stopped) return
       this.#logger?.warn?.('cloudflare-remote: 找不到可执行的 cloudflared', error)

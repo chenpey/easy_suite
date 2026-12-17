@@ -10,6 +10,7 @@ import {
   buildIngressConfig,
   buildInvocation,
   CloudflaredSupervisor,
+  resolveCloudflaredExecutable,
 } from '../src/cloudflared.js'
 
 test('local ingress config preserves Host and points at the live DSH origin', () => {
@@ -69,6 +70,25 @@ test('child env pins info logging and tombstones every ambient TUNNEL_* and CLOU
   assert.equal(Object.hasOwn(env, 'PATH'), false, 'ambient non-TUNNEL variables are inherited by DSH, not copied here')
   assert.equal(buildChildEnv(ambient).TUNNEL_TOKEN, undefined)
   assert.equal(buildChildEnv(ambient).TUNNEL_LOGLEVEL, 'info')
+})
+
+test('cloudflared resolution falls back to common install locations unless a path is configured', async () => {
+  const requested = []
+  const subprocess = {
+    async resolveExecutable(command) {
+      requested.push(command)
+      if (command === 'cloudflared' || command === '/opt/homebrew/bin/cloudflared') {
+        throw new Error(`${command} not found`)
+      }
+      return command
+    },
+  }
+  assert.equal(await resolveCloudflaredExecutable(subprocess), '/usr/local/bin/cloudflared')
+  assert.deepEqual(requested, ['cloudflared', '/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared'])
+
+  requested.length = 0
+  assert.equal(await resolveCloudflaredExecutable(subprocess, '/custom/cloudflared'), '/custom/cloudflared')
+  assert.deepEqual(requested, ['/custom/cloudflared'])
 })
 
 function fakeHandle({ onTerminate, onKill, waitResult = true, stdout = new PassThrough(), stderr = new PassThrough() } = {}) {

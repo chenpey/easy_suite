@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Cloudflare remote access",
-    "description": "Expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access: enter a public hostname and a Cloudflare API Token under Plugins → Cloudflare remote access → Configure to create the Access application, Tunnel and DNS in one click; manual setup is also available. Every identity allowed by Access has full owner access; see docs/preparation-guide.md for prerequisites."
+    "description": "Expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access: enter a public hostname and a Cloudflare API Token under Plugins → Cloudflare remote access → Configure to create the Access application, Tunnel and DNS in one click. Every identity allowed by Access has full owner access; see docs/preparation-guide.md for prerequisites."
   }
 }
