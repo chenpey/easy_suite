@@ -1,1 +1,1 @@
-![EasyDSH install flow: add the plugin on the Plugins page and paste its install address, allow the install scripts after checking the source, then connect Cloudflare and enable remote access in one click. Uninstall the old version before reinstalling.](preview.svg)
+![EasyDSH install example: on the DSH Plugins page, click Add plugin at the top right, paste the install address into the dialog, and click Install.](preview.en.svg)

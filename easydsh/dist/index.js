@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.5.1 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-cloudflare-remote 0.5.2 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
 import { promises as fs3 } from "node:fs";
@@ -870,6 +870,82 @@ defineMethod("transform", [
   "callback",
   "preserve"
 ], ({ inner }, isInner) => inner.toString(isInner));
+
+// src/access-login-retry.js
+import { posix } from "node:path";
+var ACCESS_LOGIN_RETRY_COOKIE = "__Host-easydsh_access_retry";
+var ACCESS_LOGIN_RETRY_HEADERS = Object.freeze({
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+  "set-cookie": `${ACCESS_LOGIN_RETRY_COOKIE}=1; Path=/; Max-Age=30; HttpOnly; SameSite=Lax; Secure`
+});
+var ACCESS_LOGIN_RETRY_CLEAR_COOKIE = `${ACCESS_LOGIN_RETRY_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure`;
+var ACCESS_LOGIN_RETRY_HTML = [
+  "<!doctype html>",
+  '<html lang="en">',
+  "<head>",
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width, initial-scale=1">',
+  "<title>EasyDSH</title>",
+  "<script>location.reload()</script>",
+  "</head>",
+  "<body>",
+  '<p><a href="">Continue to EasyDSH</a></p>',
+  "</body>",
+  "</html>",
+  ""
+].join("\n");
+function hasCookie(headers, name2) {
+  const raw = headers?.cookie;
+  if (typeof raw !== "string") return false;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq !== -1 && part.slice(0, eq).trim() === name2) return true;
+  }
+  return false;
+}
+function isPublicHost(host, publicHostname) {
+  if (typeof host !== "string" || host === "") return false;
+  let url;
+  try {
+    url = new URL(`https://${host}`);
+  } catch {
+    return false;
+  }
+  return url.username === "" && url.password === "" && url.hostname === publicHostname;
+}
+function isPublicOrigin(origin, publicHostname) {
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.hostname === publicHostname && url.port === "";
+}
+function isIndexPath(requestUrl) {
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(requestUrl ?? "/", "http://dsh.invalid").pathname);
+  } catch {
+    return false;
+  }
+  if (pathname.includes("\0")) return false;
+  const normalized = posix.normalize(pathname);
+  return normalized === "/" || normalized === "/index.html";
+}
+function isAccessLoginNavigation(request, publicHostname) {
+  if (request === null || typeof request !== "object" || request.method !== "GET") return false;
+  const headers = request.headers;
+  if (headers === null || typeof headers !== "object") return false;
+  if (headers["sec-fetch-site"] !== "cross-site") return false;
+  if (headers["sec-fetch-mode"] !== "navigate" || headers["sec-fetch-dest"] !== "document") return false;
+  if (!isPublicHost(headers.host, publicHostname)) return false;
+  if (headers.origin !== void 0 && !isPublicOrigin(headers.origin, publicHostname)) return false;
+  return isIndexPath(request.url);
+}
 
 // src/access-jwt.js
 import { createPublicKey, verify as verifySignature } from "node:crypto";
@@ -1960,7 +2036,7 @@ function candidateTokens(headers) {
   }
   return tokens;
 }
-function authenticateRequest(request, { config, jwks, peers, logger }) {
+function verifyRequestAccess(request, { config, jwks, logger }, accept = (claims) => claims) {
   try {
     for (const token of candidateTokens(request.headers)) {
       const result = verifyAccessJwt(token, {
@@ -1974,15 +2050,19 @@ function authenticateRequest(request, { config, jwks, peers, logger }) {
         continue;
       }
       if (!isIdentityAllowed(result.claims, config.allowedIdentities)) continue;
-      const claims = result.claims;
-      const key = JSON.stringify([config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp]);
-      const peer = peers.acquire(claims, key);
-      if (peer !== void 0) return peer;
+      const accepted = accept(result.claims);
+      if (accepted !== void 0) return accepted;
     }
   } catch (error) {
     logger?.warn?.("cloudflare-remote: \u9274\u6743 Provider \u5F02\u5E38", error);
   }
   return void 0;
+}
+function authenticateRequest(request, { config, jwks, peers, logger }) {
+  return verifyRequestAccess(request, { config, jwks, logger }, (claims) => {
+    const key = JSON.stringify([config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp]);
+    return peers.acquire(claims, key);
+  });
 }
 async function apply(ctx, rawConfig) {
   const config = normalizeConfig(rawConfig);
@@ -2129,6 +2209,21 @@ async function apply(ctx, rawConfig) {
     unregisterProvider = ctx.connection.authentication.register({
       authenticate: (request) => authenticateRequest(request, { config, jwks, peers, logger })
     });
+    ctx.on("webserver/request", async (request, response, next) => {
+      if (request.socket?.destroyed || response.destroyed) return;
+      const retryCookie = hasCookie(request.headers, ACCESS_LOGIN_RETRY_COOKIE);
+      if (!isAccessLoginNavigation(request, config.publicHostname)) {
+        if (retryCookie) response.setHeader("set-cookie", ACCESS_LOGIN_RETRY_CLEAR_COOKIE);
+        await next();
+        return;
+      }
+      if (retryCookie || verifyRequestAccess(request, { config, jwks, logger }) === void 0) {
+        await next();
+        return;
+      }
+      response.writeHead(200, ACCESS_LOGIN_RETRY_HEADERS);
+      response.end(ACCESS_LOGIN_RETRY_HTML);
+    });
     ctx.on("webserver/upgrade", (request, socket, head, peer, next) => {
       if (peer !== void 0 && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket);
       return next();
@@ -2153,6 +2248,7 @@ export {
   Config,
   apply,
   assertReadableRegularFile,
+  authenticateRequest,
   candidateTokens,
   inject,
   name

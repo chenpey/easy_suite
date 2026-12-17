@@ -18,11 +18,12 @@ function assertWellFormedXml(source) {
   assert.deepEqual(stack, [], 'unclosed SVG elements remain')
 }
 
-test('localized plugin detail documents share the 640x300 self-contained SVG preview', async () => {
+test('localized plugin detail documents use their 640x300 self-contained SVG preview', async () => {
   const packageJson = JSON.parse(await readFile(new URL('package.json', ROOT), 'utf8'))
   assert.ok(packageJson.files.includes('docs'))
 
-  for (const [locale, detail] of [['zh', 'docs/DETAIL.zh.md'], ['en', 'docs/DETAIL.en.md']]) {
+  const previews = [['zh', 'docs/DETAIL.zh.md', 'preview.svg'], ['en', 'docs/DETAIL.en.md', 'preview.en.svg']]
+  for (const [locale, detail, preview] of previews) {
     const meta = JSON.parse(await readFile(new URL(`locale/${locale}.json`, ROOT), 'utf8')).meta
     assert.equal(meta.detail, detail)
     assert.match(meta.description, /重装|reinstall/i)
@@ -32,18 +33,21 @@ test('localized plugin detail documents share the 640x300 self-contained SVG pre
     const document = await readFile(new URL(detail, ROOT), 'utf8')
     const lines = document.trimEnd().split('\n')
     assert.equal(lines.length, 1, `${detail} must contain exactly one feature image`)
-    assert.match(lines[0], /^!\[[^\]]+\]\(preview\.svg\)$/)
+    assert.ok(lines[0].endsWith(`](${preview})`), `${detail} must reference ${preview}`)
+    assert.match(lines[0], /^!\[[^\]]+\]\(/)
   }
 
-  const svg = await readFile(new URL('docs/preview.svg', ROOT), 'utf8')
-  const opening = svg.match(/<svg\b[^>]*>/)?.[0] ?? ''
-  assert.match(opening, /\bwidth="640"/)
-  assert.match(opening, /\bheight="300"/)
-  assert.match(opening, /\bviewBox="0 0 640 300"/)
-  assert.equal(/<(?:text|style|script|foreignObject|image)\b/i.test(svg), false)
-  assert.equal(/\s+on[a-z][\w:-]*\s*=/i.test(svg), false, 'inline event handlers are not allowed')
-  assert.equal(/javascript:/i.test(svg), false)
-  assertWellFormedXml(svg)
-  assert.ok(Buffer.byteLength(svg) <= 1024 * 1024)
-  assert.equal((svg.match(/<title id="title">/g) ?? []).length, 1)
+  for (const [, , preview] of previews) {
+    const svg = await readFile(new URL(`docs/${preview}`, ROOT), 'utf8')
+    const opening = svg.match(/<svg\b[^>]*>/)?.[0] ?? ''
+    assert.match(opening, /\bwidth="640"/)
+    assert.match(opening, /\bheight="300"/)
+    assert.match(opening, /\bviewBox="0 0 640 300"/)
+    assert.equal(/<(?:text|style|script|foreignObject|image)\b/i.test(svg), false)
+    assert.equal(/\s+on[a-z][\w:-]*\s*=/i.test(svg), false, 'inline event handlers are not allowed')
+    assert.equal(/javascript:/i.test(svg), false)
+    assertWellFormedXml(svg)
+    assert.ok(Buffer.byteLength(svg) <= 1024 * 1024)
+    assert.equal((svg.match(/<title id="title">/g) ?? []).length, 1)
+  }
 })

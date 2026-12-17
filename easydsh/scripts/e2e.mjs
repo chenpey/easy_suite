@@ -136,6 +136,100 @@ function parseWebUrl(text) {
   return { port: Number(url.port), token: url.searchParams.get('token') }
 }
 
+/**
+ * Optional real-Chrome check of the Cloudflare Access return navigation. The
+ * local "edge" rewrites Host to the public hostname and injects the Access JWT
+ * exactly like Cloudflare does; a page on another site (localhost) then
+ * navigates to the app, so Chrome itself produces Sec-Fetch-Site: cross-site.
+ * Enabled with E2E_BROWSER=1 (requires a Chrome/Chromium executable).
+ */
+async function runBrowserLoginCheck({ port, valid, publicHost }) {
+  const executable = process.env.E2E_BROWSER_EXECUTABLE ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  let proxyPort
+  const records = []
+  const proxy = http.createServer((req, res) => {
+    const record = {
+      url: req.url,
+      method: req.method,
+      site: req.headers['sec-fetch-site'],
+      mode: req.headers['sec-fetch-mode'],
+      dest: req.headers['sec-fetch-dest'],
+      status: undefined,
+    }
+    records.push(record)
+    const upstream = http.request({
+      host: '127.0.0.1',
+      port,
+      method: req.method,
+      path: req.url,
+      headers: { ...req.headers, host: publicHost, 'cf-access-jwt-assertion': valid },
+    }, (up) => {
+      record.status = up.statusCode
+      res.writeHead(up.statusCode ?? 502, up.headers)
+      up.pipe(res)
+    })
+    upstream.on('error', () => {
+      record.status = 502
+      res.writeHead(502)
+      res.end('bad gateway')
+    })
+    req.pipe(upstream)
+  })
+  const idp = http.createServer((req, res) => {
+    const target = new URL(req.url ?? '/', 'http://idp.invalid').searchParams.get('to') ?? '/'
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><meta charset="utf-8"><script>location.href=${JSON.stringify(`http://${publicHost}:${proxyPort}${target}`)}</script>`)
+  })
+  try {
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    proxyPort = proxy.address().port
+    await new Promise((resolve) => idp.listen(0, '127.0.0.1', resolve))
+    const idpPort = idp.address().port
+    for (const [name, target] of [['plain', '/'], ['fragment', '/#section']]) {
+      records.length = 0
+      const profile = await fs.mkdtemp(join(work, 'chrome-'))
+      const args = [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu',
+        '--disable-crash-reporter',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-background-networking',
+        `--user-data-dir=${profile}`,
+        `--host-resolver-rules=MAP ${publicHost} 127.0.0.1`,
+        `--unsafely-treat-insecure-origin-as-secure=http://${publicHost}:${proxyPort}`,
+        '--virtual-time-budget=10000',
+        '--dump-dom',
+        `http://localhost:${idpPort}/?to=${encodeURIComponent(target)}`,
+      ]
+      const chrome = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = ''
+      let stderr = ''
+      chrome.stdout.on('data', (chunk) => { stdout += chunk })
+      chrome.stderr.on('data', (chunk) => { stderr += chunk })
+      const code = await new Promise((resolve) => {
+        const timer = setTimeout(() => chrome.kill('SIGKILL'), 60000)
+        chrome.on('close', (exitCode) => { clearTimeout(timer); resolve(exitCode) })
+      })
+      assert.equal(code, 0, `${name}: Chrome exited ${code}: ${scrub(stderr).slice(-500)}`)
+      assert.match(stdout, /<title>DeepSeek Harness<\/title>/, `${name}: browser did not reach the DSH page without a manual reload`)
+      assert.equal(stdout.includes('Continue to EasyDSH'), false, `${name}: browser stayed on the retry page`)
+      const documents = records.filter((record) => record.dest === 'document')
+      assert.equal(documents.length, 2, `${name}: expected the Access navigation plus one same-origin reload, got ${JSON.stringify(documents)}`)
+      assert.equal(documents[0].site, 'cross-site', `${name}: the first navigation must be the browser's cross-site one`)
+      assert.equal(documents[0].status, 200, `${name}: the retry page answers the cross-site navigation`)
+      assert.notEqual(documents[1].site, 'cross-site', `${name}: the reload must not be cross-site`)
+      assert.equal(documents[1].status, 200, `${name}: the same-origin reload reaches DSH`)
+    }
+  } finally {
+    proxy.closeAllConnections?.()
+    idp.closeAllConnections?.()
+    await new Promise((resolve) => proxy.close(resolve))
+    await new Promise((resolve) => idp.close(resolve))
+  }
+}
+
 async function main() {
   await fs.mkdir(home)
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -255,6 +349,42 @@ async function main() {
   }
   assert.equal((await request(port, { headers: { host: 'evil.example.test', origin: 'https://evil.example.test', 'cf-access-jwt-assertion': valid } })).status, 403, 'untrusted Host stays refused')
   assert.equal((await request(port, { headers: { host: publicHost, cookie: `CF_Authorization=${valid}` } })).status, 200, 'cookie fallback admits the same token')
+
+  const loginNavigation = {
+    ...publicHeaders,
+    'cf-access-jwt-assertion': valid,
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  }
+  const loginRetry = await request(port, { headers: loginNavigation })
+  assert.equal(loginRetry.status, 200, 'Access post-login navigation gets a same-origin reload page instead of 403')
+  assert.equal(loginRetry.headers['content-type'], 'text/html; charset=utf-8')
+  assert.equal(loginRetry.headers['cache-control'], 'no-store')
+  assert.match(loginRetry.body, /location\.reload\(\)/)
+  const retrySetCookie = loginRetry.headers['set-cookie'] ?? []
+  assert.equal(retrySetCookie.length, 1, 'the retry page sets exactly one loop-guard cookie')
+  assert.match(retrySetCookie[0], /^__Host-[^=;]+=1;.*Path=\/.*Max-Age=30.*HttpOnly.*SameSite=Lax.*Secure/)
+  const retryCookie = retrySetCookie[0].split(';')[0]
+
+  assert.equal((await request(port, { headers: { ...loginNavigation, cookie: retryCookie } })).status, 403, 'the loop guard stops a second consecutive cross-site retry')
+  const sameOriginRetry = await request(port, { headers: { ...publicHeaders, 'cf-access-jwt-assertion': valid, cookie: retryCookie } })
+  assert.equal(sameOriginRetry.status, 200, 'the same-origin reload reaches DSH with the Access JWT')
+  const clearedCookies = sameOriginRetry.headers['set-cookie'] ?? []
+  assert.equal(clearedCookies.length, 1, 'the same-origin reload clears the loop guard')
+  assert.match(clearedCookies[0], /^__Host-[^=;]+=;.*Path=\/.*Max-Age=0.*HttpOnly.*SameSite=Lax.*Secure/)
+  assert.equal((await request(port, { headers: loginNavigation })).status, 200, 'a later Access return navigation still gets a retry page')
+
+  assert.equal((await request(port, { path: '/api/remote.mux', headers: loginNavigation })).status, 403, 'non-index paths are not turned into same-origin navigations')
+  assert.equal((await request(port, { method: 'POST', headers: loginNavigation })).status, 403, 'cross-site POST stays refused')
+  assert.equal((await request(port, { headers: { ...publicHeaders, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'empty', 'cf-access-jwt-assertion': valid } })).status, 403, 'cross-site fetches stay refused')
+  assert.equal((await request(port, { headers: { ...loginNavigation, 'cf-access-jwt-assertion': sign(claims({ aud: ['other-aud'] })) } })).status, 403, 'an invalid Access identity gets no retry page')
+  assert.equal((await request(port, { headers: { ...publicHeaders, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } })).status, 403, 'a cross-site navigation without an Access identity is still refused')
+
+  if (process.env.E2E_BROWSER === '1') {
+    await runBrowserLoginCheck({ port, valid, publicHost })
+    console.log('browser login-retry check passed')
+  }
 
   const localLogin = await request(port, { path: `/?token=${encodeURIComponent(launchToken)}` })
   assert.equal(localLogin.status, 303, 'the local launch-token exchange still works')

@@ -10,7 +10,7 @@ import {
   parseJwks,
   verifyAccessJwt,
 } from '../src/access-jwt.js'
-import { candidateTokens } from '../src/index.js'
+import { authenticateRequest, candidateTokens } from '../src/index.js'
 
 const ISSUER = 'https://team.cloudflareaccess.com'
 const AUD = 'aud-1'
@@ -351,4 +351,28 @@ test('early JWKS failures cancel the response body', async () => {
     /过大/,
   )
   assert.equal(cancelled, 2)
+})
+
+test('a verified candidate whose Peer acquire returns undefined falls back to the next cookie', () => {
+  const now = Math.floor(Date.now() / 1000)
+  const first = sign(payload({ sub: 'first', iat: now - 5, nbf: now - 5, exp: now + 3600 }))
+  const second = sign(payload({ sub: 'second', iat: now - 5, nbf: now - 5, exp: now + 3600 }))
+  const acquired = []
+  const fallbackPeer = { id: 'peer-from-second-token' }
+  const result = authenticateRequest(
+    { headers: { cookie: `CF_Authorization=${first}; CF_Authorization=${second}` } },
+    {
+      config: { issuer: ISSUER, audience: AUD, clockSkewSeconds: 30, allowedIdentities: [] },
+      jwks: { keys: KEYS, maybeRefresh() {} },
+      peers: {
+        acquire(claims) {
+          acquired.push(claims.sub)
+          return acquired.length === 1 ? undefined : fallbackPeer
+        },
+      },
+      logger: { warn() {} },
+    },
+  )
+  assert.equal(result, fallbackPeer)
+  assert.deepEqual(acquired, ['first', 'second'])
 })

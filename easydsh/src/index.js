@@ -6,6 +6,14 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
+import {
+  ACCESS_LOGIN_RETRY_CLEAR_COOKIE,
+  ACCESS_LOGIN_RETRY_COOKIE,
+  ACCESS_LOGIN_RETRY_HEADERS,
+  ACCESS_LOGIN_RETRY_HTML,
+  hasCookie,
+  isAccessLoginNavigation,
+} from './access-login-retry.js'
 import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
 import { CloudflaredSupervisor, buildIngressConfig, resolveCloudflaredExecutable } from './cloudflared.js'
 import { isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
@@ -95,7 +103,7 @@ export function candidateTokens(headers) {
   return tokens
 }
 
-function authenticateRequest(request, { config, jwks, peers, logger }) {
+function verifyRequestAccess(request, { config, jwks, logger }, accept = (claims) => claims) {
   try {
     for (const token of candidateTokens(request.headers)) {
       const result = verifyAccessJwt(token, {
@@ -109,16 +117,23 @@ function authenticateRequest(request, { config, jwks, peers, logger }) {
         continue
       }
       if (!isIdentityAllowed(result.claims, config.allowedIdentities)) continue
-      const claims = result.claims
-      const key = JSON.stringify([config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp])
-      const peer = peers.acquire(claims, key)
-      if (peer !== undefined) return peer
+      // A candidate whose Peer cannot be acquired (expiry race, disposed store,
+      // rejected createPeer) must not hide a later valid candidate token.
+      const accepted = accept(result.claims)
+      if (accepted !== undefined) return accepted
     }
   } catch (error) {
     // The token is deliberately not part of this diagnostic.
     logger?.warn?.('cloudflare-remote: 鉴权 Provider 异常', error)
   }
   return undefined
+}
+
+export function authenticateRequest(request, { config, jwks, peers, logger }) {
+  return verifyRequestAccess(request, { config, jwks, logger }, (claims) => {
+    const key = JSON.stringify([config.issuer, config.audience, claims.sub, claims.iat ?? 0, claims.exp])
+    return peers.acquire(claims, key)
+  })
 }
 
 /**
@@ -287,6 +302,27 @@ export async function apply(ctx, rawConfig) {
     })
     unregisterProvider = ctx.connection.authentication.register({
       authenticate: (request) => authenticateRequest(request, { config, jwks, peers, logger }),
+    })
+    // Access signs in on its own team domain, so the browser labels the
+    // top-level navigation back to the public hostname `cross-site` (Fetch
+    // Metadata §4.1). DSH's source fence refuses it before the Access JWT is
+    // checked. Answer that one navigation with a same-origin reload page; the
+    // reload then goes through DSH's unchanged fence, provider and Peer flow.
+    // Only the index paths DSH serves as authenticated documents qualify.
+    ctx.on('webserver/request', async (request, response, next) => {
+      if (request.socket?.destroyed || response.destroyed) return
+      const retryCookie = hasCookie(request.headers, ACCESS_LOGIN_RETRY_COOKIE)
+      if (!isAccessLoginNavigation(request, config.publicHostname)) {
+        if (retryCookie) response.setHeader('set-cookie', ACCESS_LOGIN_RETRY_CLEAR_COOKIE)
+        await next()
+        return
+      }
+      if (retryCookie || verifyRequestAccess(request, { config, jwks, logger }) === undefined) {
+        await next()
+        return
+      }
+      response.writeHead(200, ACCESS_LOGIN_RETRY_HEADERS)
+      response.end(ACCESS_LOGIN_RETRY_HTML)
     })
     ctx.on('webserver/upgrade', (request, socket, head, peer, next) => {
       if (peer !== undefined && peers.isOwned(peer.id)) peers.attachSocket(peer.id, socket)

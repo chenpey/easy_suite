@@ -8,7 +8,7 @@
 
 ## 安装
 
-![EasyDSH 安装流程：添加插件、确认安装脚本、一键连接 Cloudflare 并启用远程访问](docs/preview.svg)
+![EasyDSH 安装示例：在 DSH 的 Plugins 页面点击右上角「添加插件」，在对话框中粘贴安装地址并点击「安装」](docs/preview.svg)
 
 1. 打开 DSH 的 **Plugins** 页面，点击右上角 **添加插件**（桌面版与 Web 版均在各自 profile 的插件页安装）。
 2. 粘贴以下安装地址，点击 **安装**：
@@ -36,7 +36,7 @@ github:chenpey/easy_suite#main&path:/easydsh
 - **默认放行策略**：新建 Access 应用时，自动读取 Cloudflare 账号邮箱创建 Allow 策略；已有应用不会同步修改策略。
 - **凭据存储**：在设置页粘贴的 API Token 与自动生成的 Tunnel Token 均保存在 DSH Credentials（ref `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_TUNNEL_TOKEN`，不写入明文配置）。
 
-完成后访问 `https://<公网主机名>`，经 Cloudflare Access 登录即可进入 DSH。
+完成后访问 `https://<公网主机名>`，经 Cloudflare Access 登录即可进入 DSH：登录成功回跳时页面会自动刷新一次，无需手动操作；若仍停在 `forbidden`，刷新一次页面即可。
 
 ## 日常管理
 

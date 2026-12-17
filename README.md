@@ -14,7 +14,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.5.1` |
+| [EasyDSH](easydsh/) | `0.5.2` |
 <!-- versions:end -->
 
 ## 项目目录
