@@ -57,4 +57,4 @@ cloudflared --version
 
 **找不到可执行文件时**：插件会先从 `PATH` 查找 `cloudflared`，再检查 macOS 常见安装位置 `/opt/homebrew/bin/cloudflared` 与 `/usr/local/bin/cloudflared`。仍找不到时请确认已按上表安装成功。
 
-准备就绪后，回到 [README 安装](../README.md#安装) 按步骤安装插件（重装前先卸载旧版），再点击 **自动配置并启用**。成功后即已保存并启用，无需再点「保存」。
+准备就绪后，回到 [README 安装](../README.md#安装) 按步骤安装插件（重装前先卸载旧版）；安装完成后，在插件详情页的 **包含的组件** 中点击 **EasyDSH 远程访问 >** 进入配置页，再点击 **自动配置并启用**。成功后即已保存并启用，无需再点「保存」。

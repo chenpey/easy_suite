@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.5.2 | MIT */
+/* dsh-cloudflare-remote 0.5.3 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";

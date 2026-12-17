@@ -18,12 +18,15 @@ function assertWellFormedXml(source) {
   assert.deepEqual(stack, [], 'unclosed SVG elements remain')
 }
 
-test('localized plugin detail documents use their 640x300 self-contained SVG preview', async () => {
+test('localized plugin detail documents use their 640x300 self-contained SVG previews', async () => {
   const packageJson = JSON.parse(await readFile(new URL('package.json', ROOT), 'utf8'))
   assert.ok(packageJson.files.includes('docs'))
 
-  const previews = [['zh', 'docs/DETAIL.zh.md', 'preview.svg'], ['en', 'docs/DETAIL.en.md', 'preview.en.svg']]
-  for (const [locale, detail, preview] of previews) {
+  const previews = [
+    ['zh', 'docs/DETAIL.zh.md', ['preview.svg', 'preview-config.svg']],
+    ['en', 'docs/DETAIL.en.md', ['preview.en.svg', 'preview-config.en.svg']],
+  ]
+  for (const [locale, detail, previewFiles] of previews) {
     const meta = JSON.parse(await readFile(new URL(`locale/${locale}.json`, ROOT), 'utf8')).meta
     assert.equal(meta.detail, detail)
     assert.match(meta.description, /重装|reinstall/i)
@@ -31,14 +34,20 @@ test('localized plugin detail documents use their 640x300 self-contained SVG pre
     assert.match(meta.description, /安装脚本|install scripts/i)
 
     const document = await readFile(new URL(detail, ROOT), 'utf8')
-    const lines = document.trimEnd().split('\n')
-    assert.equal(lines.length, 1, `${detail} must contain exactly one feature image`)
-    assert.ok(lines[0].endsWith(`](${preview})`), `${detail} must reference ${preview}`)
-    assert.match(lines[0], /^!\[[^\]]+\]\(/)
+    const lines = document.trimEnd().split('\n').filter((line) => line.trim() !== '')
+    assert.equal(lines.length, previewFiles.length, `${detail} must contain one line per feature image`)
+    for (const [index, preview] of previewFiles.entries()) {
+      assert.ok(lines[index].endsWith(`](${preview})`), `${detail} must reference ${preview}`)
+      assert.match(lines[index], /^!\[[^\]]+\]\(/)
+    }
   }
 
-  for (const [, , preview] of previews) {
-    const svg = await readFile(new URL(`docs/${preview}`, ROOT), 'utf8')
+  const readme = await readFile(new URL('README.md', ROOT), 'utf8')
+  assert.ok(readme.includes('](docs/preview-config.svg)'), 'README must link the configuration entry illustration')
+
+  const svgFiles = previews.flatMap(([, , previewFiles]) => previewFiles)
+  for (const file of svgFiles) {
+    const svg = await readFile(new URL(`docs/${file}`, ROOT), 'utf8')
     const opening = svg.match(/<svg\b[^>]*>/)?.[0] ?? ''
     assert.match(opening, /\bwidth="640"/)
     assert.match(opening, /\bheight="300"/)

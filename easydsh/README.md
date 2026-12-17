@@ -1,4 +1,4 @@
-# EasyDSH · Cloudflare 远程访问
+# EasyDSH 远程访问
 
 通过 **Cloudflare Tunnel + Cloudflare Access** 将本机 DeepSeek Harness（DSH）Web UI 发布到固定公网域名：浏览器经 Access 登录后，插件在 DSH 进程内校验 Access JWT 并签发 `owner` 会话，同时托管本机 `cloudflared`。
 
@@ -18,13 +18,15 @@ github:chenpey/easy_suite#main&path:/easydsh
 ```
 
 3. 若出现「需要允许安装脚本」提示，核对来源后点击 **允许这些脚本并重试**。pnpm 默认不运行安装脚本，请只在信任该插件来源时允许。
-4. 安装完成后，打开 **Plugins → Cloudflare 远程访问 → Configure**，按下方「一键配置」完成设置。
+4. 安装完成后，在插件详情页的 **包含的组件** 中点击 **EasyDSH 远程访问 >** 进入配置页，按下方「一键配置」完成设置。
+
+![EasyDSH 配置入口：在 DSH 插件详情页的「包含的组件」中点击「EasyDSH 远程访问 >」进入配置页](docs/preview-config.svg)
 
 > **重装 / 升级**：请先在 **Plugins** 中卸载旧版，再按上述步骤重新安装同一个地址，不要在旧版上直接重复安装。重新配置时插件会复用已存在的同名 Cloudflare 资源。
 
 ## 一键配置
 
-先按 [前置准备手册](docs/preparation-guide.md) 准备好已托管到 Cloudflare 的域名、自定义 API Token 及本机 `cloudflared`，然后打开 **Plugins → Cloudflare 远程访问 → Configure**：
+先按 [前置准备手册](docs/preparation-guide.md) 准备好已托管到 Cloudflare 的域名、自定义 API Token 及本机 `cloudflared`，然后在插件详情页的 **包含的组件** 中点击 **EasyDSH 远程访问 >** 进入配置页：
 
 1. 粘贴 **Cloudflare API Token**。
 2. 填写 **公网主机名**（推荐 `dsh.<你的域名>`，如 `dsh.example.com`；若 Token 仅限单个 Zone，可留空自动使用 `dsh.<该 Zone>`）。

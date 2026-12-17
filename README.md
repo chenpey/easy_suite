@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架、Google Drive 单向备份工具以及 DSH Web UI 的 Cloudflare 远程访问插件。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架、Google Drive 单向备份工具以及 DSH Web UI 的 EasyDSH 远程访问插件。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -14,7 +14,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.5.2` |
+| [EasyDSH](easydsh/) | `0.5.3` |
 <!-- versions:end -->
 
 ## 项目目录

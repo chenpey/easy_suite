@@ -192,6 +192,8 @@ async function runBrowserLoginCheck({ port, valid, publicHost }) {
         '--headless=new',
         '--no-sandbox',
         '--disable-gpu',
+        // macOS headless check: don't prompt for (or create) a login-keychain item.
+        '--use-mock-keychain',
         '--disable-crash-reporter',
         '--no-first-run',
         '--no-default-browser-check',

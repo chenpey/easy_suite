@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, and a Cloudflare remote access plugin for the DSH Web UI. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, and the EasyDSH remote access plugin for the DSH Web UI. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -14,7 +14,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.5.2` |
+| [EasyDSH](easydsh/) | `0.5.3` |
 <!-- versions:end -->
 
 ## Projects
