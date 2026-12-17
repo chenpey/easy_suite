@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.5.3 | MIT */
+/* dsh-cloudflare-remote 0.6.0 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
@@ -290,7 +290,8 @@ function createCloudflareClient({
   token,
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal
 }) {
   const bearer = normalizeCloudflareApiToken(token);
   const base = apiBase.replace(/\/+$/, "");
@@ -298,9 +299,17 @@ function createCloudflareClient({
     const retryable = method === "GET" || method === "HEAD";
     const maxAttempts = retryable ? 3 : 1;
     const retryableStatus = (status) => status === 429 || status === 502 || status === 503 || status === 504;
+    const abortedError = () => {
+      if (signal?.aborted === true && signal.reason?.name !== "TimeoutError") {
+        return new CloudflareApiError(`Cloudflare API \u8BF7\u6C42\u5DF2\u53D6\u6D88\uFF08${method} ${path}\uFF09\u3002`, { code: "aborted" });
+      }
+      return new CloudflareApiError(`Cloudflare API \u8BF7\u6C42\u8D85\u65F6\uFF08${method} ${path}\uFF09\u3002`, { code: "timeout" });
+    };
     for (let attempt = 1; ; attempt += 1) {
+      if (signal?.aborted === true) throw abortedError();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const requestSignal = signal === void 0 ? controller.signal : AbortSignal.any([controller.signal, signal]);
       let response;
       let payload;
       try {
@@ -312,21 +321,17 @@ function createCloudflareClient({
             ...body === void 0 ? {} : { "content-type": "application/json" }
           },
           ...body === void 0 ? {} : { body: JSON.stringify(body) },
-          signal: controller.signal
+          signal: requestSignal
         });
         try {
           payload = await response.json();
         } catch {
-          if (controller.signal.aborted) {
-            throw new CloudflareApiError(`Cloudflare API \u8BF7\u6C42\u8D85\u65F6\uFF08${method} ${path}\uFF09\u3002`, { code: "timeout" });
-          }
+          if (controller.signal.aborted || signal?.aborted === true) throw abortedError();
           payload = void 0;
         }
       } catch (error) {
         if (error instanceof CloudflareApiError) throw error;
-        if (controller.signal.aborted) {
-          throw new CloudflareApiError(`Cloudflare API \u8BF7\u6C42\u8D85\u65F6\uFF08${method} ${path}\uFF09\u3002`, { code: "timeout" });
-        }
+        if (controller.signal.aborted || signal?.aborted === true) throw abortedError();
         const reason = error instanceof Error ? error.message : String(error);
         throw new CloudflareApiError(`\u65E0\u6CD5\u8FDE\u63A5 Cloudflare API\uFF1A${reason}`, { code: "network" });
       } finally {
@@ -337,7 +342,11 @@ function createCloudflareClient({
           const rawRetryAfter = response.headers?.get?.("retry-after")?.trim() ?? "";
           const retryAfter = rawRetryAfter === "" ? Number.NaN : Number(rawRetryAfter);
           const waitMs = Number.isFinite(retryAfter) && retryAfter >= 0 ? Math.min(retryAfter * 1e3, 5e3) : 150 * 2 ** (attempt - 1);
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
+          try {
+            await waitForRetry(waitMs, signal);
+          } catch {
+            throw abortedError();
+          }
           continue;
         }
         const details = Array.isArray(payload?.errors) ? payload.errors.map((item) => {
@@ -566,6 +575,24 @@ function createCloudflareClient({
     createDnsRecord,
     patchDnsRecord
   };
+}
+function waitForRetry(ms, signal) {
+  if (signal === void 0) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 function normalizeHostnameCandidate(value) {
   const trimmed = typeof value === "string" ? value.trim().toLowerCase() : "";

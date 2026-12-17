@@ -94,13 +94,14 @@ export function normalizeCloudflareApiToken(raw) {
 
 /**
  * Create a small Cloudflare API v4 client bound to one token.
- * @param options - token, optional fetch implementation / base URL / timeout.
+ * @param options - token, optional fetch implementation / base URL / per-request timeout / overall abort signal.
  */
 export function createCloudflareClient({
   token,
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal,
 }) {
   const bearer = normalizeCloudflareApiToken(token)
   const base = apiBase.replace(/\/+$/, '')
@@ -109,9 +110,17 @@ export function createCloudflareClient({
     const retryable = method === 'GET' || method === 'HEAD'
     const maxAttempts = retryable ? 3 : 1
     const retryableStatus = (status) => status === 429 || status === 502 || status === 503 || status === 504
+    const abortedError = () => {
+      if (signal?.aborted === true && signal.reason?.name !== 'TimeoutError') {
+        return new CloudflareApiError(`Cloudflare API 请求已取消（${method} ${path}）。`, { code: 'aborted' })
+      }
+      return new CloudflareApiError(`Cloudflare API 请求超时（${method} ${path}）。`, { code: 'timeout' })
+    }
     for (let attempt = 1; ; attempt += 1) {
+      if (signal?.aborted === true) throw abortedError()
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const requestSignal = signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal])
       let response
       let payload
       try {
@@ -123,21 +132,17 @@ export function createCloudflareClient({
             ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          signal: controller.signal,
+          signal: requestSignal,
         })
         try {
           payload = await response.json()
         } catch {
-          if (controller.signal.aborted) {
-            throw new CloudflareApiError(`Cloudflare API 请求超时（${method} ${path}）。`, { code: 'timeout' })
-          }
+          if (controller.signal.aborted || signal?.aborted === true) throw abortedError()
           payload = undefined
         }
       } catch (error) {
         if (error instanceof CloudflareApiError) throw error
-        if (controller.signal.aborted) {
-          throw new CloudflareApiError(`Cloudflare API 请求超时（${method} ${path}）。`, { code: 'timeout' })
-        }
+        if (controller.signal.aborted || signal?.aborted === true) throw abortedError()
         const reason = error instanceof Error ? error.message : String(error)
         throw new CloudflareApiError(`无法连接 Cloudflare API：${reason}`, { code: 'network' })
       } finally {
@@ -151,7 +156,11 @@ export function createCloudflareClient({
           const waitMs = Number.isFinite(retryAfter) && retryAfter >= 0
             ? Math.min(retryAfter * 1000, 5000)
             : 150 * 2 ** (attempt - 1)
-          await new Promise((resolve) => setTimeout(resolve, waitMs))
+          try {
+            await waitForRetry(waitMs, signal)
+          } catch {
+            throw abortedError()
+          }
           continue
         }
         const details = Array.isArray(payload?.errors)
@@ -406,6 +415,25 @@ export function createCloudflareClient({
   }
 }
 
+function waitForRetry(ms, signal) {
+  if (signal === undefined) return new Promise((resolve) => setTimeout(resolve, ms))
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function normalizeHostnameCandidate(value) {
   const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : ''
   if (trimmed === '' || trimmed.includes('\\')) return ''
@@ -497,6 +525,40 @@ export function withPublishedApplication(current, hostname, service) {
     ? [...rest, rule]
     : [...rest.slice(0, wildcardIndex), rule, ...rest.slice(wildcardIndex)]
   return { ...config, ingress: [...ordered, catchAll] }
+}
+
+/**
+ * Point the one-click tunnel's published route at the current local DSH origin.
+ * @param options - token, hostname, local service URL and optional fetch options / overall abort signal.
+ * @returns {'updated' | 'unchanged' | 'missing'} what happened to the ingress.
+ */
+export async function syncCloudflareIngress({
+  token,
+  hostname,
+  service,
+  fetchImpl = globalThis.fetch,
+  apiBase = DEFAULT_CLOUDFLARE_API_BASE,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal,
+}) {
+  const host = normalizePublicHostname(hostname)
+  if (typeof service !== 'string' || service.trim() === '') {
+    throw new CloudflareApiError('无法读取 DSH 的监听地址。', { code: 'service-unavailable' })
+  }
+  const api = createCloudflareClient({ token, fetchImpl, apiBase, timeoutMs, signal })
+  const zone = await api.resolveZone(host)
+  const tunnel = await api.findTunnel(zone.accountId, tunnelNameFor(host))
+  if (tunnel === undefined) return 'missing'
+
+  const current = await api.getTunnelConfiguration(zone.accountId, tunnel.id)
+  const ingress = Array.isArray(current?.ingress) ? current.ingress : []
+  const published = ingress.find((rule) => typeof rule?.hostname === 'string'
+    && rule.hostname.trim().toLowerCase().replace(/\.$/, '') === host
+    && !(typeof rule?.path === 'string' && rule.path !== ''))
+  if (published?.service === service) return 'unchanged'
+
+  await api.putTunnelConfiguration(zone.accountId, tunnel.id, withPublishedApplication(current, host, service))
+  return 'updated'
 }
 
 /**

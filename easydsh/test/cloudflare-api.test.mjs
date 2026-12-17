@@ -6,6 +6,7 @@ import {
   createCloudflareClient,
   normalizeCloudflareApiToken,
   provisionCloudflare,
+  syncCloudflareIngress,
   tunnelNameFor,
   withPublishedApplication,
 } from '../src/cloudflare-api.js'
@@ -690,4 +691,230 @@ test('API token normalization rejects empty values and strings containing only f
         && /不可见字符/.test(error.message),
     )
   }
+})
+
+test('syncCloudflareIngress updates a stale service and keeps every other ingress rule and option', async () => {
+  const staleService = 'http://127.0.0.1:57640'
+  const current = {
+    'warp-routing': { enabled: true },
+    ingress: [
+      { hostname: HOST, path: '^/api', service: 'http://127.0.0.1:9000' },
+      { hostname: 'other.example.com', service: 'http://127.0.0.1:9999', originRequest: { connectTimeout: 10 } },
+      { hostname: HOST, service: staleService, originRequest: { keepAliveTimeout: 90, httpHostHeader: HOST } },
+      { service: 'http_status:404', originRequest: { disableChunkedEncoding: true } },
+    ],
+  }
+  const { fetchImpl, calls } = makeFetch(({ method, pathname, query }) => {
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === HOST) {
+      return { payload: { success: true, result: [] } }
+    }
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === 'example.com') {
+      return {
+        payload: {
+          success: true,
+          result: [{ id: 'zone-1', name: 'example.com', status: 'active', account: { id: 'acct-1' } }],
+        },
+      }
+    }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
+      assert.equal(query.get('name'), 'easydsh-dsh.example.com')
+      assert.equal(query.get('is_deleted'), 'false')
+      return {
+        payload: {
+          success: true,
+          result: [{ id: 'tunnel-1', name: 'easydsh-dsh.example.com', config_src: 'cloudflare' }],
+        },
+      }
+    }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations') {
+      return { payload: { success: true, result: { config: current } } }
+    }
+    if (method === 'PUT' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations') {
+      return { payload: { success: true, result: {} } }
+    }
+    return undefined
+  })
+
+  const status = await syncCloudflareIngress({
+    token: 'sync-test-token',
+    hostname: `https://${HOST}/`,
+    service: SERVICE,
+    fetchImpl,
+  })
+
+  assert.equal(status, 'updated')
+  const puts = calls.filter((call) => call.method === 'PUT')
+  assert.equal(puts.length, 1)
+  assert.deepEqual(puts[0].body, {
+    config: {
+      'warp-routing': { enabled: true },
+      ingress: [
+        { hostname: HOST, path: '^/api', service: 'http://127.0.0.1:9000' },
+        { hostname: 'other.example.com', service: 'http://127.0.0.1:9999', originRequest: { connectTimeout: 10 } },
+        { hostname: HOST, service: SERVICE, originRequest: { keepAliveTimeout: 90, httpHostHeader: HOST } },
+        { service: 'http_status:404', originRequest: { disableChunkedEncoding: true } },
+      ],
+    },
+  })
+  assert.ok(calls.every((call) => call.headers.authorization === 'Bearer sync-test-token'))
+})
+
+test('syncCloudflareIngress does not rewrite the tunnel when the service already matches', async () => {
+  const { fetchImpl, calls } = makeFetch(({ method, pathname, query }) => {
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === HOST) {
+      return { payload: { success: true, result: [] } }
+    }
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === 'example.com') {
+      return {
+        payload: {
+          success: true,
+          result: [{ id: 'zone-1', name: 'example.com', status: 'active', account: { id: 'acct-1' } }],
+        },
+      }
+    }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
+      return {
+        payload: {
+          success: true,
+          result: [{ id: 'tunnel-1', name: 'easydsh-dsh.example.com', config_src: 'cloudflare' }],
+        },
+      }
+    }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel/tunnel-1/configurations') {
+      return {
+        payload: {
+          success: true,
+          result: {
+            config: {
+              ingress: [
+                { hostname: HOST, path: '^/api', service: 'http://127.0.0.1:9000' },
+                { hostname: 'DSH.Example.com', service: SERVICE, originRequest: { keepAliveTimeout: 90 } },
+                { service: 'http_status:404' },
+              ],
+            },
+          },
+        },
+      }
+    }
+    return undefined
+  })
+
+  const status = await syncCloudflareIngress({
+    token: 'sync-test-token',
+    hostname: HOST,
+    service: SERVICE,
+    fetchImpl,
+  })
+
+  assert.equal(status, 'unchanged')
+  assert.equal(calls.some((call) => call.method === 'PUT'), false)
+})
+
+test('syncCloudflareIngress reports a missing one-click tunnel without reading or writing its configuration', async () => {
+  const { fetchImpl, calls } = makeFetch(({ method, pathname, query }) => {
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === HOST) {
+      return { payload: { success: true, result: [] } }
+    }
+    if (method === 'GET' && pathname === '/zones' && query.get('name') === 'example.com') {
+      return {
+        payload: {
+          success: true,
+          result: [{ id: 'zone-1', name: 'example.com', status: 'active', account: { id: 'acct-1' } }],
+        },
+      }
+    }
+    if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
+      assert.equal(query.get('name'), 'easydsh-dsh.example.com')
+      return { payload: { success: true, result: [] } }
+    }
+    return undefined
+  })
+
+  const status = await syncCloudflareIngress({
+    token: 'sync-test-token',
+    hostname: HOST,
+    service: SERVICE,
+    fetchImpl,
+  })
+
+  assert.equal(status, 'missing')
+  assert.equal(calls.some((call) => call.pathname.endsWith('/configurations')), false)
+  assert.equal(calls.some((call) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(call.method)), false)
+})
+
+test('createCloudflareClient cancels an in-flight request when its outer signal aborts', async () => {
+  const controller = new AbortController()
+  let fetches = 0
+  let seenSignal
+  let enteredResolve
+  const entered = new Promise((resolve) => { enteredResolve = resolve })
+  const api = createCloudflareClient({
+    token: 'sync-test-token',
+    signal: controller.signal,
+    fetchImpl: async (_url, init) => {
+      fetches += 1
+      seenSignal = init.signal
+      enteredResolve()
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')))
+      })
+    },
+  })
+
+  const pending = api.request('GET', '/zones')
+  await entered
+  controller.abort()
+  await assert.rejects(pending, (error) => error instanceof CloudflareApiError && error.code === 'aborted')
+  assert.equal(seenSignal.aborted, true)
+  assert.equal(fetches, 1)
+})
+
+test('syncCloudflareIngress stops at the overall deadline and aborts the in-flight request', async () => {
+  let seenSignal
+  const fetchImpl = async (_url, init) => {
+    seenSignal = init.signal
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')))
+    })
+  }
+  const startedAt = Date.now()
+
+  await assert.rejects(
+    syncCloudflareIngress({
+      token: 'sync-test-token',
+      hostname: HOST,
+      service: SERVICE,
+      fetchImpl,
+      signal: AbortSignal.timeout(20),
+    }),
+    (error) => error instanceof CloudflareApiError && error.code === 'timeout',
+  )
+
+  assert.equal(seenSignal.aborted, true)
+  assert.ok(Date.now() - startedAt < 2000, 'the overall deadline must cancel the in-flight request promptly')
+})
+
+test('an outer abort signal interrupts retry backoff instead of waiting for the next attempt', async () => {
+  const controller = new AbortController()
+  let fetches = 0
+  const api = createCloudflareClient({
+    token: 'sync-test-token',
+    signal: controller.signal,
+    fetchImpl: async () => {
+      fetches += 1
+      return {
+        ok: false,
+        status: 503,
+        headers: new Headers({ 'retry-after': '30' }),
+        async json() { return { success: false } },
+      }
+    },
+  })
+  const startedAt = Date.now()
+  const pending = api.request('GET', '/zones')
+  setTimeout(() => controller.abort(), 20)
+
+  await assert.rejects(pending, (error) => error instanceof CloudflareApiError && error.code === 'aborted')
+  assert.equal(fetches, 1)
+  assert.ok(Date.now() - startedAt < 2000, 'retry backoff must end when the outer signal aborts')
 })

@@ -15,8 +15,9 @@ import {
   isAccessLoginNavigation,
 } from './access-login-retry.js'
 import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
+import { syncCloudflareIngress, tunnelNameFor } from './cloudflare-api.js'
 import { CloudflaredSupervisor, buildIngressConfig, resolveCloudflaredExecutable } from './cloudflared.js'
-import { isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
+import { CLOUDFLARE_API_TOKEN_REF, isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
 import { errorMessage } from './errors.js'
 import { assertReadableRegularFile } from './files.js'
 import { PeerStore } from './peers.js'
@@ -51,6 +52,9 @@ export const Config = z.object({
 
 /** Stable plugin name. */
 export const name = 'cloudflare-remote'
+
+/** Upper bound for keeping the one-click tunnel's ingress pointed at this DSH origin. */
+const INGRESS_SYNC_TIMEOUT_MS = 8_000
 
 /** Services that must be ready before this plugin activates. */
 export const inject = ['connection', 'connection.authentication', 'webServer', 'subprocess', 'credentials']
@@ -163,7 +167,7 @@ export async function apply(ctx, rawConfig) {
   // or an unload during activation therefore stops JWKS timers and removes any
   // partially prepared state; later code checks `disposed` after each await.
   let disposed = false
-  const probeAbort = new AbortController()
+  const lifecycleAbort = new AbortController()
   let jwks
   let peers
   let tempDir
@@ -187,7 +191,7 @@ export async function apply(ctx, rawConfig) {
   }
   ctx.effect(() => () => {
     disposed = true
-    probeAbort.abort()
+    lifecycleAbort.abort()
     jwks?.stop()
     peers?.dispose()
     if (typeof unregisterProvider === 'function') {
@@ -201,7 +205,7 @@ export async function apply(ctx, rawConfig) {
     return removeTempDir()
   }, 'cloudflare-remote: lifecycle')
 
-  const probe = await probeTrustedHost(origin, config.publicHostname, { signal: probeAbort.signal })
+  const probe = await probeTrustedHost(origin, config.publicHostname, { signal: lifecycleAbort.signal })
   if (disposed) return
   if (probe.verdict === 'untrusted') {
     throw new Error(
@@ -242,6 +246,40 @@ export async function apply(ctx, rawConfig) {
       throw new Error('cloudflare-remote: 未配置 Tunnel Token（DSH Credentials）。请在插件设置页点击「自动配置并启用」重新生成。')
     }
     token = credentialToken
+
+    // DSH Desktop binds a new loopback port on every start. Point the one-click
+    // tunnel's ingress at this origin before cloudflared launches; a missing API
+    // token, missing tunnel or API failure must not block the tunnel.
+    try {
+      const hit = await ctx.credentials.resolve(CLOUDFLARE_API_TOKEN_REF)
+      if (disposed) return
+      const apiToken = typeof hit?.value === 'string' ? hit.value.trim() : ''
+      if (apiToken === '') {
+        logger?.warn?.(
+          'cloudflare-remote: 未配置 Cloudflare API Token（DSH Credentials），跳过 Tunnel ingress 自动同步；DSH 重启后公网可能不可达，请在插件设置页重新点击「自动配置并启用」。',
+        )
+      } else {
+        const status = await syncCloudflareIngress({
+          token: apiToken,
+          hostname: config.publicHostname,
+          service: origin,
+          signal: AbortSignal.any([lifecycleAbort.signal, AbortSignal.timeout(INGRESS_SYNC_TIMEOUT_MS)]),
+        })
+        if (status === 'missing') {
+          logger?.warn?.(
+            `cloudflare-remote: 未找到一键配置创建的 Tunnel ${tunnelNameFor(config.publicHostname)}，跳过 Tunnel ingress 自动同步；请重新点击「自动配置并启用」。`,
+          )
+        } else if (status === 'updated') {
+          logger?.info?.(`cloudflare-remote: 已将 Tunnel ingress 的 ${config.publicHostname} 指向当前 DSH 地址 ${origin}。`)
+        }
+      }
+    } catch (error) {
+      if (disposed) return
+      logger?.warn?.(
+        `cloudflare-remote: 自动同步 Tunnel ingress 失败（${errorMessage(error)}）；将继续启动 cloudflared，公网不可达时请重新点击「自动配置并启用」。`,
+      )
+    }
+    if (disposed) return
   } else {
     try {
       await assertReadableRegularFile(config.credentialsFile)
