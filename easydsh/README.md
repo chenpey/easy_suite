@@ -11,7 +11,7 @@
 在 DSH 的 **Plugins** 页面粘贴以下 spec 安装（桌面版与 Web 版均在各自 profile 的插件页安装）：
 
 ```text
-github:chenpey/easy_suite#easydsh-plugin&path:/easydsh
+github:chenpey/easy_suite#main&path:/easydsh
 ```
 
 ## 一键配置（推荐）

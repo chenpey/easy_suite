@@ -1,0 +1,8 @@
+{
+  "title": "EasyDSH",
+  "order": 6,
+  "source": { "type": "json", "path": "package.json", "field": "version" },
+  "targets": [
+    { "type": "json-field", "path": "package.json", "field": "version" }
+  ]
+}

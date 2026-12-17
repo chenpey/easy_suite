@@ -5,7 +5,7 @@
  * Requires: DSH_E2E=1, DSH_NODE_EXECUTABLE, DSH_INSTALL_DIR, pnpm on PATH, openssl.
  * Usage: DSH_E2E=1 node scripts/e2e.mjs [install spec]     (default: this package directory)
  * The spec can be a GitHub subdirectory spec such as
- *   github:chenpey/easy_suite#easydsh-plugin&path:/easydsh
+ *   github:chenpey/easy_suite#main&path:/easydsh
  * Nothing outside the temporary DSH_HOME is touched.
  */
 import assert from 'node:assert/strict'

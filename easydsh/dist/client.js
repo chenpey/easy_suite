@@ -10,8 +10,8 @@ window.__ModuleLoader__.load({
     const API = 'cloudflare-remote/api/config'
     const PROVISION_API = 'cloudflare-remote/api/provision'
     const PAGE_KEY = 'dsh-cloudflare-remote#cloudflare-remote'
-    const GUIDE_URL = 'https://github.com/chenpey/easy_suite/tree/easydsh-plugin/easydsh#手动配置可选'
-    const PREP_URL = 'https://github.com/chenpey/easy_suite/blob/easydsh-plugin/easydsh/docs/preparation-guide.md'
+    const GUIDE_URL = 'https://github.com/chenpey/easy_suite/tree/main/easydsh#手动配置可选'
+    const PREP_URL = 'https://github.com/chenpey/easy_suite/blob/main/easydsh/docs/preparation-guide.md'
 
     const zh = {
       summary: '通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI。',
