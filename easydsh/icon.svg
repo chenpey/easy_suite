@@ -1,7 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
-  <path d="M18 4.5 29 8.6v8.6c0 6.8-4.8 12-11 14.3-6.2-2.3-11-7.5-11-14.3V8.6Z" fill="none" stroke="#2a6fdb" stroke-width="2.6" stroke-linejoin="round"/>
-  <path d="M13.2 16.8a4.8 4.8 0 0 1 9.6 0v2.2" fill="none" stroke="#2a6fdb" stroke-width="2.6" stroke-linecap="round"/>
-  <rect x="11.6" y="18.4" width="12.8" height="8.4" rx="2.2" fill="#2a6fdb"/>
-  <circle cx="18" cy="22.2" r="1.4" fill="#f7faff"/>
-  <path d="M18 23.2v1.8" stroke="#f7faff" stroke-width="1.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="48" cy="18" r="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FB923C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="term" x1="10" y1="21" x2="46" y2="53" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="40" y1="10" x2="57" y2="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="45%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <clipPath id="term-clip">
+      <rect x="10" y="21" width="38" height="32" rx="7"/>
+    </clipPath>
+    <mask id="term-cutout">
+      <rect width="64" height="64" fill="#FFFFFF"/>
+      <circle cx="43.5" cy="23.5" r="7.8" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <!-- App squircle -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#glow)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+
+  <!-- DSH terminal window -->
+  <g mask="url(#term-cutout)">
+    <g clip-path="url(#term-clip)">
+      <rect x="10" y="21" width="38" height="32" rx="7" fill="url(#term)"/>
+      <rect x="10" y="21" width="38" height="8" fill="#BFDBFE" fill-opacity="0.55"/>
+      <circle cx="15.5" cy="25" r="1.25" fill="#60A5FA"/>
+      <circle cx="19.5" cy="25" r="1.25" fill="#60A5FA"/>
+      <circle cx="23.5" cy="25" r="1.25" fill="#60A5FA"/>
+    </g>
+    <!-- >_ prompt -->
+    <path d="M16.8 36.2 L23.2 41.2 L16.8 46.2" stroke="#1D4ED8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M26.5 46.2 H35" stroke="#1D4ED8" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Cloudflare Orange remote signal waves -->
+  <circle cx="43.5" cy="23.5" r="3.2" fill="url(#wave)"/>
+  <path d="M43.5 14.9 A8.6 8.6 0 0 1 52.1 23.5" stroke="url(#wave)" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M43.5 9.3 A14.2 14.2 0 0 1 57.7 23.5" stroke="url(#wave)" stroke-width="3.2" stroke-linecap="round"/>
 </svg>
