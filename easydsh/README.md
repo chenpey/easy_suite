@@ -8,10 +8,10 @@
 
 ## 安装
 
-Web profile（CLI 需 `pnpm` 在 `PATH` 中，也可在 DSH **Plugins** 页面直接粘贴同一 spec 安装）：
+在 DSH 的 **Plugins** 页面粘贴以下 spec 安装（桌面版与 Web 版均在各自 profile 的插件页安装）：
 
-```sh
-dsh plugin --profile web add "github:chenpey/easy_suite#easydsh-plugin&path:/easydsh"
+```text
+github:chenpey/easy_suite#easydsh-plugin&path:/easydsh
 ```
 
 ## 一键配置（推荐）
@@ -54,7 +54,7 @@ dsh plugin --profile web add "github:chenpey/easy_suite#easydsh-plugin&path:/eas
 
 ### 2. 创建 Tunnel 与路由
 
-进入 **Networking → Tunnels → Create Tunnel**，创建后在 **Routes → Add route → Published application** 中将相同公网主机名指向 `http://127.0.0.1:3080`（DSH Web profile 默认地址），Cloudflare 会自动创建 DNS 记录：
+进入 **Networking → Tunnels → Create Tunnel**，创建后在 **Routes → Add route → Published application** 中将相同公网主机名指向本机 DSH 的 HTTP 监听地址（Web profile 默认 `http://127.0.0.1:3080`；桌面版使用系统分配的随机端口，请以实际监听地址为准），Cloudflare 会自动创建 DNS 记录：
 
 ![填写 Published application](docs/images/05-tunnel-route.webp)
 
