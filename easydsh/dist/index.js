@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.5.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-cloudflare-remote 0.5.1 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
 import { promises as fs3 } from "node:fs";

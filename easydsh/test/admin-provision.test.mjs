@@ -500,3 +500,113 @@ test('clearing an API token surfaces a credentials describe error as 500 before 
   )
   assert.equal(apiDescribeCalls, 0, 'invalid apiToken must fail before reading credentials for clearApiToken')
 })
+
+test('provisionFromUi strips invisible token characters before calling Cloudflare and stores the normalized token', async () => {
+  const h = makeHarness()
+  const clean = 'token-0123456789ABCDEFGHIJKLMNOPQRST'
+  const noisy = `\u200B${clean.slice(0, 12)}\u2060${clean.slice(12)}\uFEFF`
+  const requests = []
+  const result = await provisionFromUi(
+    h.ctx,
+    { host: '127.0.0.1:3080' },
+    { config: uiConfig(), apiToken: `  ${noisy}  ` },
+    { fetchImpl: makeFetch((method, pathname, _url, _body, init) => { requests.push({ method, pathname, headers: init.headers }) }) },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(h.credentials.get(CLOUDFLARE_API_TOKEN_REF), clean)
+  assert.ok(requests.length > 0)
+  assert.equal(requests.every((entry) => entry.headers.authorization === `Bearer ${clean}`), true)
+})
+
+test('provisionFromUi rejects an API token that cannot form an Authorization header before any network call', async () => {
+  const h = makeHarness()
+  let called = false
+  const bad = `${'api-token-'.repeat(4)}é`
+  await assert.rejects(
+    provisionFromUi(
+      h.ctx,
+      { host: '127.0.0.1:3080' },
+      { config: uiConfig(), apiToken: bad },
+      { fetchImpl: makeFetch(() => { called = true }) },
+    ),
+    (error) => error.statusCode === 400
+      && error.code === 'invalid-token-format'
+      && /重新完整复制/.test(error.message)
+      && !error.message.includes(bad),
+  )
+  assert.equal(called, false)
+  assert.equal(h.credentials.size, 0)
+})
+
+test('provisionFromUi rejects an Account API Token before any network call', async () => {
+  const h = makeHarness()
+  let called = false
+  const accountToken = `cfat_${'A'.repeat(40)}01234567`
+  await assert.rejects(
+    provisionFromUi(
+      h.ctx,
+      { host: '127.0.0.1:3080' },
+      { config: uiConfig(), apiToken: accountToken },
+      { fetchImpl: makeFetch(() => { called = true }) },
+    ),
+    (error) => error.statusCode === 400
+      && error.code === 'unsupported-token-type'
+      && /User API Token/.test(error.message)
+      && !error.message.includes(accountToken),
+  )
+  assert.equal(called, false)
+  assert.equal(h.credentials.size, 0)
+})
+
+test('the normal save path rejects invalid and unsupported API tokens before writing configuration', async () => {
+  for (const [apiToken, code] of [
+    [`"cfut_${'A'.repeat(40)}01234567"`, 'invalid-token-format'],
+    [`cfat_${'A'.repeat(40)}01234567`, 'unsupported-token-type'],
+  ]) {
+    const h = makeHarness()
+    await assert.rejects(
+      saveConfig(h.ctx, { host: '127.0.0.1:3080' }, { config: uiConfig(), apiToken }),
+      (error) => error.statusCode === 400
+        && error.code === code
+        && !error.message.includes(apiToken),
+    )
+    assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, false)
+    assert.equal(h.mainEntry.options.config.publicHostname, '')
+    assert.equal(h.credentials.size, 0)
+  }
+})
+
+test('provisionFromUi identifies an invalid stored API token and asks the user to overwrite it', async () => {
+  const h = makeHarness()
+  const stored = `"cfut_${'A'.repeat(40)}01234567"`
+  h.credentials.set(CLOUDFLARE_API_TOKEN_REF, stored)
+  let called = false
+  await assert.rejects(
+    provisionFromUi(
+      h.ctx,
+      { host: '127.0.0.1:3080' },
+      { config: uiConfig(), apiToken: '' },
+      { fetchImpl: makeFetch(() => { called = true }) },
+    ),
+    (error) => error.statusCode === 400
+      && error.code === 'invalid-token-format'
+      && /已保存的 Cloudflare API Token 无效/.test(error.message)
+      && /覆盖保存/.test(error.message)
+      && !error.message.includes(stored),
+  )
+  assert.equal(called, false)
+
+  const tooLong = makeHarness()
+  tooLong.credentials.set(CLOUDFLARE_API_TOKEN_REF, 'A'.repeat(4097))
+  await assert.rejects(
+    provisionFromUi(
+      tooLong.ctx,
+      { host: '127.0.0.1:3080' },
+      { config: uiConfig(), apiToken: '' },
+      { fetchImpl: makeFetch(() => { called = true }) },
+    ),
+    (error) => error.statusCode === 400
+      && /已保存的 Cloudflare API Token 无效（长度超过限制）/.test(error.message),
+  )
+  assert.equal(called, false)
+})

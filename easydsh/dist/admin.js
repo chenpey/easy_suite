@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.5.0 | MIT */
+/* dsh-cloudflare-remote 0.5.1 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
@@ -242,16 +242,57 @@ var CloudflareApiError = class extends Error {
     this.status = status;
   }
 };
+var INVISIBLE_TOKEN_CHARS = /[\p{Cf}\u034F\u180E]/gu;
+var SAFE_TOKEN_CHARS = /^[A-Za-z0-9_-]+$/;
+function normalizeCloudflareApiToken(raw) {
+  if (typeof raw !== "string") {
+    throw new CloudflareApiError("\u8BF7\u586B\u5199 Cloudflare API Token\u3002", { code: "missing-token" });
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    throw new CloudflareApiError("\u8BF7\u586B\u5199 Cloudflare API Token\u3002", { code: "missing-token" });
+  }
+  const value = trimmed.replace(INVISIBLE_TOKEN_CHARS, "").trim();
+  if (value === "") {
+    throw new CloudflareApiError(
+      "Cloudflare API Token \u4E0D\u80FD\u53EA\u5305\u542B\u4E0D\u53EF\u89C1\u5B57\u7B26\u3002\u8BF7\u4ECE Cloudflare \u63A7\u5236\u53F0\u91CD\u65B0\u590D\u5236\u5B8C\u6574 Token\u3002",
+      { code: "invalid-token-format" }
+    );
+  }
+  if (!SAFE_TOKEN_CHARS.test(value)) {
+    throw new CloudflareApiError(
+      "Cloudflare API Token \u683C\u5F0F\u4E0D\u6B63\u786E\uFF1A\u53EA\u80FD\u5305\u542B\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u548C\u8FDE\u5B57\u7B26\uFF0C\u4E0D\u80FD\u5E26\u7A7A\u683C\u3001\u5F15\u53F7\u3001Bearer \u524D\u7F00\u6216\u5176\u4ED6\u7B26\u53F7\u3002\u8BF7\u4ECE Cloudflare \u63A7\u5236\u53F0\u91CD\u65B0\u5B8C\u6574\u590D\u5236 Token\u3002",
+      { code: "invalid-token-format" }
+    );
+  }
+  const lower = value.toLowerCase();
+  if (lower.startsWith("cfat_")) {
+    throw new CloudflareApiError(
+      "\u68C0\u6D4B\u5230 Account API Token\uFF08cfat_\uFF09\uFF1B\u5F53\u524D\u63D2\u4EF6\u9700\u8981\u4F7F\u7528 User API Token\u3002\u8BF7\u5230 Cloudflare \u7684 My Profile \u2192 API Tokens \u521B\u5EFA\uFF0C\u6216\u6539\u7528 cfut_ \u5F00\u5934\u7684\u7528\u6237 Token\u3002",
+      { code: "unsupported-token-type" }
+    );
+  }
+  if (lower.startsWith("cfoat_")) {
+    throw new CloudflareApiError(
+      "\u68C0\u6D4B\u5230 Wrangler OAuth Token\uFF08cfoat_\uFF09\uFF0C\u5B83\u4E0D\u662F Cloudflare API Token\u3002\u8BF7\u5230 Cloudflare \u7684 My Profile \u2192 API Tokens \u521B\u5EFA User API Token\u3002",
+      { code: "unsupported-token-type" }
+    );
+  }
+  if (lower.startsWith("cfk_")) {
+    throw new CloudflareApiError(
+      "\u68C0\u6D4B\u5230 Global API Key\uFF08cfk_\uFF09\uFF0C\u8BF7\u4E0D\u8981\u7528\u5B83\u4EE3\u66FF API Token\u3002\u8BF7\u5230 Cloudflare \u7684 My Profile \u2192 API Tokens \u521B\u5EFA\u6240\u9700\u6743\u9650\u7684 User API Token\u3002",
+      { code: "unsupported-token-type" }
+    );
+  }
+  return value;
+}
 function createCloudflareClient({
   token,
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
   timeoutMs = DEFAULT_TIMEOUT_MS
 }) {
-  if (typeof token !== "string" || token.trim() === "") {
-    throw new CloudflareApiError("\u8BF7\u586B\u5199 Cloudflare API Token\u3002", { code: "missing-token" });
-  }
-  const bearer = token.trim();
+  const bearer = normalizeCloudflareApiToken(token);
   const base = apiBase.replace(/\/+$/, "");
   async function request(method, path, body) {
     const retryable = method === "GET" || method === "HEAD";
@@ -304,7 +345,7 @@ function createCloudflareClient({
           const message = typeof item.message === "string" ? item.message : "";
           return message === "" ? "" : item.code === void 0 ? message : `${message}\uFF08${item.code}\uFF09`;
         }).filter(Boolean).join("\uFF1B") : "";
-        const hint = response.status === 401 || response.status === 403 ? " \u8BF7\u786E\u8BA4 API Token \u7684\u6743\u9650\u4E0E\u8D26\u6237/\u57DF\u540D\u8303\u56F4\u3002" : "";
+        const hint = response.status === 401 || response.status === 403 ? " \u8BF7\u786E\u8BA4 API Token \u5B8C\u6574\u6709\u6548\uFF0C\u4E14\u5177\u6709\u6240\u9700\u6743\u9650\u4E0E\u8D26\u6237/\u57DF\u540D\u8303\u56F4\u3002" : "";
         throw new CloudflareApiError(
           `Cloudflare API \u8BF7\u6C42\u5931\u8D25\uFF08${method} ${path}\uFF0CHTTP ${response.status}\uFF09${details === "" ? "" : `\uFF1A${details}`}${hint}`,
           { code: response.status === 401 || response.status === 403 ? "permission" : "api-error", status: response.status }
@@ -1151,18 +1192,42 @@ function readApiTokenInput(body) {
   if (typeof body.apiToken !== "string") throw new AdminError("apiToken \u5FC5\u987B\u662F\u5B57\u7B26\u4E32", 400, "invalid-config");
   const value = body.apiToken.trim();
   if (body.apiToken !== "" && value === "") throw new AdminError("apiToken \u4E0D\u80FD\u53EA\u5305\u542B\u7A7A\u767D", 400, "invalid-config");
-  if (value.length > MAX_API_TOKEN_LENGTH) throw new AdminError("apiToken \u8FC7\u957F", 400, "invalid-config");
-  if (/\s/.test(value)) throw new AdminError("apiToken \u4E0D\u80FD\u5305\u542B\u7A7A\u767D\u5B57\u7B26", 400, "invalid-config");
-  return value;
+  if (value === "") return "";
+  return normalizeApiTokenForAdmin(value);
+}
+function normalizeApiTokenForAdmin(raw, { source = "input" } = {}) {
+  if (typeof raw === "string" && raw.trim().length > MAX_API_TOKEN_LENGTH) {
+    throw new AdminError(
+      source === "stored" ? "\u5DF2\u4FDD\u5B58\u7684 Cloudflare API Token \u65E0\u6548\uFF08\u957F\u5EA6\u8D85\u8FC7\u9650\u5236\uFF09\uFF0C\u8BF7\u91CD\u65B0\u586B\u5199 Cloudflare API Token \u8986\u76D6\u4FDD\u5B58\u3002" : "apiToken \u8FC7\u957F",
+      400,
+      source === "stored" ? "invalid-token-format" : "invalid-config"
+    );
+  }
+  try {
+    return normalizeCloudflareApiToken(raw);
+  } catch (error) {
+    if (error instanceof CloudflareApiError) {
+      if (source === "stored") {
+        throw new AdminError(
+          `\u5DF2\u4FDD\u5B58\u7684 Cloudflare API Token \u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u586B\u5199 Cloudflare API Token \u8986\u76D6\u4FDD\u5B58\uFF1A${error.message}`,
+          400,
+          error.code
+        );
+      }
+      throw new AdminError(error.message, 400, error.code);
+    }
+    throw error;
+  }
 }
 async function resolveCloudflareApiToken(ctx, input) {
   const provided = typeof input === "string" ? input.trim() : "";
-  if (provided !== "") return provided;
+  if (provided !== "") return normalizeApiTokenForAdmin(provided);
   try {
     const hit = await ctx.credentials.resolve(CLOUDFLARE_API_TOKEN_REF);
     const stored = typeof hit?.value === "string" ? hit.value.trim() : "";
-    if (stored !== "") return stored;
+    if (stored !== "") return normalizeApiTokenForAdmin(stored, { source: "stored" });
   } catch (error) {
+    if (error instanceof AdminError) throw error;
     throw new AdminError(`\u8BFB\u53D6 DSH Credentials \u4E2D\u7684 Cloudflare API Token \u5931\u8D25\uFF1A${errorMessage(error)}`, 500, "credentials-error");
   }
   throw new AdminError("\u8BF7\u586B\u5199 Cloudflare API Token\u3002", 400, "api-token-missing");

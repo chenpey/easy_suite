@@ -4,6 +4,7 @@ import {
   accessIncludeRules,
   CloudflareApiError,
   createCloudflareClient,
+  normalizeCloudflareApiToken,
   provisionCloudflare,
   tunnelNameFor,
   withPublishedApplication,
@@ -261,7 +262,7 @@ test('API errors name the operation without returning the token', async () => {
     (error) => {
       assert.ok(error instanceof CloudflareApiError)
       assert.match(error.message, /HTTP 403/)
-      assert.match(error.message, /请确认 API Token 的权限/)
+      assert.match(error.message, /请确认 API Token 完整有效/)
       assert.equal(error.message.includes('never-print-this-token'), false)
       return true
     },
@@ -563,4 +564,70 @@ test('a DNS record created between the two reads stops provisioning before ingre
     (error) => error instanceof CloudflareApiError && error.code === 'dns-conflict',
   )
   assert.equal(calls.some((call) => call.method === 'PUT' || call.method === 'POST' && call.pathname.includes('dns_records')), false)
+})
+
+test('API token normalization removes invisible copy artifacts before building the Authorization header', async () => {
+  const legacy = 'A'.repeat(40)
+  const pasted = `\u061C${legacy.slice(0, 8)}\u034F${legacy.slice(8, 16)}\u180E${legacy.slice(16, 24)}\u200B${legacy.slice(24, 32)}\u202E${legacy.slice(32)}\uFEFF`
+  const { fetchImpl, calls } = makeFetch(({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/user/tokens/verify') return verify()
+    return undefined
+  })
+  assert.equal(normalizeCloudflareApiToken(pasted), legacy)
+  const result = await createCloudflareClient({ token: pasted, fetchImpl }).verifyToken()
+  assert.equal(result.status, 'active')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].headers.authorization, `Bearer ${legacy}`)
+})
+
+test('API token validation rejects header-breaking characters and unsupported credential types before fetch', () => {
+  let called = false
+  const fetchImpl = async () => {
+    called = true
+    throw new Error('fetch must not run for an unusable token')
+  }
+  const userToken = `cfut_${'A'.repeat(40)}01234567`
+  const cases = [
+    [`${'A'.repeat(39)}é`, 'invalid-token-format', /格式不正确/],
+    [`${'A'.repeat(20)} ${'B'.repeat(19)}`, 'invalid-token-format', /格式不正确/],
+    [`"${userToken}"`, 'invalid-token-format', /格式不正确/],
+    [`'${userToken}'`, 'invalid-token-format', /格式不正确/],
+    [`\`${userToken}\``, 'invalid-token-format', /格式不正确/],
+    [`Bearer ${userToken}`, 'invalid-token-format', /格式不正确/],
+    [`cfat_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /User API Token/],
+    [`CFAT_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /Account API Token/],
+    [`cfoat_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /Wrangler OAuth Token/],
+    [`CFOAT_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /Wrangler OAuth Token/],
+    [`cfk_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /Global API Key/],
+    [`CFK_${'A'.repeat(40)}01234567`, 'unsupported-token-type', /Global API Key/],
+  ]
+  for (const [token, code, message] of cases) {
+    assert.throws(
+      () => createCloudflareClient({ token, fetchImpl }),
+      (error) => error instanceof CloudflareApiError
+        && error.code === code
+        && message.test(error.message)
+        && !error.message.includes(token),
+      token.slice(0, 5),
+    )
+  }
+  assert.equal(called, false)
+})
+
+test('API token normalization rejects empty values and strings containing only format characters', () => {
+  for (const raw of [null, undefined, '', '   ']) {
+    assert.throws(
+      () => normalizeCloudflareApiToken(raw),
+      (error) => error instanceof CloudflareApiError && error.code === 'missing-token',
+      String(raw),
+    )
+  }
+  for (const raw of ['\u200B\uFEFF', '\u061C', '\u034F', '\u180E', '\u061C\u034F\u180E\u200B']) {
+    assert.throws(
+      () => normalizeCloudflareApiToken(raw),
+      (error) => error instanceof CloudflareApiError
+        && error.code === 'invalid-token-format'
+        && /不可见字符/.test(error.message),
+    )
+  }
 })

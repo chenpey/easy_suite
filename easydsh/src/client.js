@@ -150,6 +150,33 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' ? value.trim() : ''
     }
 
+    function comparableHostname(value) {
+      const raw = trimOrEmpty(value).toLowerCase()
+      if (raw === '' || !raw.includes('://')) return raw
+      let url
+      try {
+        url = new URL(raw)
+      } catch {
+        return raw
+      }
+      if ((url.protocol !== 'http:' && url.protocol !== 'https:')
+        || url.username !== '' || url.password !== '' || url.port !== ''
+        || url.search !== '' || url.hash !== ''
+        || (url.pathname !== '/' && url.pathname !== '')) {
+        return raw
+      }
+      // The server also rejects an explicit default port by checking the
+      // alternate scheme, where that port is no longer the default.
+      let alternate
+      try {
+        alternate = new URL(raw.replace(/^[a-z][a-z0-9+.-]*:/i, url.protocol === 'https:' ? 'http:' : 'https:'))
+      } catch {
+        return raw
+      }
+      if (alternate.port !== '') return raw
+      return url.hostname
+    }
+
     function configFromForm(form, identitiesText, clockSkewText) {
       const skewText = trimOrEmpty(clockSkewText)
       return {
@@ -366,6 +393,15 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'error', text: t('clockSkewInvalid') })
           return
         }
+        const hostnameChanged = comparableHostname(form.publicHostname) !== comparableHostname(server.config.publicHostname)
+        const cloudflareConfigMissing = trimOrEmpty(form.teamDomain) === '' || trimOrEmpty(form.audience) === ''
+        if (form.enabled === true && (cloudflareConfigMissing || hostnameChanged)) {
+          // Team domain and AUD are hidden and only filled by one-click setup.
+          // Saving an enabled config before that would fail validation on
+          // fields the page no longer exposes, so run the same setup instead.
+          void autoProvision()
+          return
+        }
         const body = { config: configFromForm(form, identitiesText, clockSkewText) }
         if (apiTokenInput.trim() !== '') body.apiToken = apiTokenInput.trim()
         void submit(body)
@@ -442,8 +478,8 @@ window.__ModuleLoader__.load({
         setNotice(null)
       }
 
-      const currentHostname = form.publicHostname.trim().toLowerCase()
-      const savedHostname = typeof server.config.publicHostname === 'string' ? server.config.publicHostname.trim().toLowerCase() : ''
+      const currentHostname = comparableHostname(form.publicHostname)
+      const savedHostname = comparableHostname(server.config.publicHostname)
       const hostHint = currentHostname === ''
         ? t('publicHostnameHint')
         : `${t('publicHostnameHint')} ${server.hostTrusted === true && currentHostname === savedHostname ? t('hostTrusted') : t('hostAutoTrust')}`

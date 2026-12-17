@@ -16,7 +16,12 @@ import {
   normalizePublicHostname,
   TUNNEL_TOKEN_REF,
 } from './config.js'
-import { CloudflareApiError, createCloudflareClient, provisionCloudflare } from './cloudflare-api.js'
+import {
+  CloudflareApiError,
+  createCloudflareClient,
+  normalizeCloudflareApiToken,
+  provisionCloudflare,
+} from './cloudflare-api.js'
 import { errorMessage } from './errors.js'
 
 export const name = 'cloudflare-remote-admin'
@@ -570,19 +575,46 @@ function readApiTokenInput(body) {
   if (typeof body.apiToken !== 'string') throw new AdminError('apiToken 必须是字符串', 400, 'invalid-config')
   const value = body.apiToken.trim()
   if (body.apiToken !== '' && value === '') throw new AdminError('apiToken 不能只包含空白', 400, 'invalid-config')
-  if (value.length > MAX_API_TOKEN_LENGTH) throw new AdminError('apiToken 过长', 400, 'invalid-config')
-  if (/\s/.test(value)) throw new AdminError('apiToken 不能包含空白字符', 400, 'invalid-config')
-  return value
+  if (value === '') return ''
+  return normalizeApiTokenForAdmin(value)
+}
+
+function normalizeApiTokenForAdmin(raw, { source = 'input' } = {}) {
+  if (typeof raw === 'string' && raw.trim().length > MAX_API_TOKEN_LENGTH) {
+    throw new AdminError(
+      source === 'stored'
+        ? '已保存的 Cloudflare API Token 无效（长度超过限制），请重新填写 Cloudflare API Token 覆盖保存。'
+        : 'apiToken 过长',
+      400,
+      source === 'stored' ? 'invalid-token-format' : 'invalid-config',
+    )
+  }
+  try {
+    return normalizeCloudflareApiToken(raw)
+  } catch (error) {
+    if (error instanceof CloudflareApiError) {
+      if (source === 'stored') {
+        throw new AdminError(
+          `已保存的 Cloudflare API Token 无效，请重新填写 Cloudflare API Token 覆盖保存：${error.message}`,
+          400,
+          error.code,
+        )
+      }
+      throw new AdminError(error.message, 400, error.code)
+    }
+    throw error
+  }
 }
 
 async function resolveCloudflareApiToken(ctx, input) {
   const provided = typeof input === 'string' ? input.trim() : ''
-  if (provided !== '') return provided
+  if (provided !== '') return normalizeApiTokenForAdmin(provided)
   try {
     const hit = await ctx.credentials.resolve(CLOUDFLARE_API_TOKEN_REF)
     const stored = typeof hit?.value === 'string' ? hit.value.trim() : ''
-    if (stored !== '') return stored
+    if (stored !== '') return normalizeApiTokenForAdmin(stored, { source: 'stored' })
   } catch (error) {
+    if (error instanceof AdminError) throw error
     throw new AdminError(`读取 DSH Credentials 中的 Cloudflare API Token 失败：${errorMessage(error)}`, 500, 'credentials-error')
   }
   throw new AdminError('请填写 Cloudflare API Token。', 400, 'api-token-missing')

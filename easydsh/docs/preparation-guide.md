@@ -28,6 +28,8 @@
 
 创建后复制 Token（仅显示一次），粘贴到 DSH 设置页的 **Cloudflare API Token** 输入框即可。
 
+> 请使用 **User API Token**（旧版为 40 位，新版以 `cfut_` 开头）。`cfat_` 开头的 Account API Token、`cfk_` 开头的 Global API Key（旧版为 37–45 位十六进制）以及 `cfoat_` 开头的 Wrangler OAuth Token 不能用于这里的用户 Token 验证。请完整复制 Token，不要带 `Bearer` 前缀、引号、反引号或换行。
+
 > Token 会存入 DSH Credentials，不写入明文配置、不回显、不记日志；后续无需重复粘贴，需要时可在设置页底部点击「清除已保存的 API Token」移除。
 
 ## 3. 本机环境
@@ -55,4 +57,4 @@ cloudflared --version
 
 **找不到可执行文件时**：插件会先从 `PATH` 查找 `cloudflared`，再检查 macOS 常见安装位置 `/opt/homebrew/bin/cloudflared` 与 `/usr/local/bin/cloudflared`。仍找不到时请确认已按上表安装成功。
 
-准备就绪后，回到 [README 一键配置](../README.md#一键配置) 安装插件并点击 **自动配置并启用**。
+准备就绪后，回到 [README 安装](../README.md#安装) 按步骤安装插件（重装前先卸载旧版），再点击 **自动配置并启用**。

@@ -8,11 +8,19 @@
 
 ## 安装
 
-在 DSH 的 **Plugins** 页面粘贴以下 spec 安装（桌面版与 Web 版均在各自 profile 的插件页安装）：
+![EasyDSH 安装流程：添加插件、确认安装脚本、一键连接 Cloudflare 并启用远程访问](docs/preview.svg)
+
+1. 打开 DSH 的 **Plugins** 页面，点击右上角 **添加插件**（桌面版与 Web 版均在各自 profile 的插件页安装）。
+2. 粘贴以下安装地址，点击 **安装**：
 
 ```text
 github:chenpey/easy_suite#main&path:/easydsh
 ```
+
+3. 若出现「需要允许安装脚本」提示，核对来源后点击 **允许这些脚本并重试**。pnpm 默认不运行安装脚本，请只在信任该插件来源时允许。
+4. 安装完成后，打开 **Plugins → Cloudflare 远程访问 → Configure**，按下方「一键配置」完成设置。
+
+> **重装 / 升级**：请先在 **Plugins** 中卸载旧版，再按上述步骤重新安装同一个地址，不要在旧版上直接重复安装。重新配置时插件会复用已存在的同名 Cloudflare 资源。
 
 ## 一键配置
 

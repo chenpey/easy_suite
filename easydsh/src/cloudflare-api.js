@@ -38,6 +38,60 @@ export class CloudflareApiError extends Error {
   }
 }
 
+// Format characters are invisible in the input but still turn the
+// Authorization header into something Cloudflare rejects with 6003.
+const INVISIBLE_TOKEN_CHARS = /[\p{Cf}\u034F\u180E]/gu
+const SAFE_TOKEN_CHARS = /^[A-Za-z0-9_-]+$/
+
+/**
+ * Normalize a pasted API token and enforce Cloudflare's token alphabet.
+ * This also keeps quotes, spaces and control characters out of HTTP headers.
+ * @param {unknown} raw - token supplied by the form or stored in DSH Credentials.
+ * @returns {string} token safe for `Authorization: Bearer ...`.
+ */
+export function normalizeCloudflareApiToken(raw) {
+  if (typeof raw !== 'string') {
+    throw new CloudflareApiError('请填写 Cloudflare API Token。', { code: 'missing-token' })
+  }
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    throw new CloudflareApiError('请填写 Cloudflare API Token。', { code: 'missing-token' })
+  }
+  const value = trimmed.replace(INVISIBLE_TOKEN_CHARS, '').trim()
+  if (value === '') {
+    throw new CloudflareApiError(
+      'Cloudflare API Token 不能只包含不可见字符。请从 Cloudflare 控制台重新复制完整 Token。',
+      { code: 'invalid-token-format' },
+    )
+  }
+  if (!SAFE_TOKEN_CHARS.test(value)) {
+    throw new CloudflareApiError(
+      'Cloudflare API Token 格式不正确：只能包含字母、数字、下划线和连字符，不能带空格、引号、Bearer 前缀或其他符号。请从 Cloudflare 控制台重新完整复制 Token。',
+      { code: 'invalid-token-format' },
+    )
+  }
+  const lower = value.toLowerCase()
+  if (lower.startsWith('cfat_')) {
+    throw new CloudflareApiError(
+      '检测到 Account API Token（cfat_）；当前插件需要使用 User API Token。请到 Cloudflare 的 My Profile → API Tokens 创建，或改用 cfut_ 开头的用户 Token。',
+      { code: 'unsupported-token-type' },
+    )
+  }
+  if (lower.startsWith('cfoat_')) {
+    throw new CloudflareApiError(
+      '检测到 Wrangler OAuth Token（cfoat_），它不是 Cloudflare API Token。请到 Cloudflare 的 My Profile → API Tokens 创建 User API Token。',
+      { code: 'unsupported-token-type' },
+    )
+  }
+  if (lower.startsWith('cfk_')) {
+    throw new CloudflareApiError(
+      '检测到 Global API Key（cfk_），请不要用它代替 API Token。请到 Cloudflare 的 My Profile → API Tokens 创建所需权限的 User API Token。',
+      { code: 'unsupported-token-type' },
+    )
+  }
+  return value
+}
+
 /**
  * Create a small Cloudflare API v4 client bound to one token.
  * @param options - token, optional fetch implementation / base URL / timeout.
@@ -48,10 +102,7 @@ export function createCloudflareClient({
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) {
-  if (typeof token !== 'string' || token.trim() === '') {
-    throw new CloudflareApiError('请填写 Cloudflare API Token。', { code: 'missing-token' })
-  }
-  const bearer = token.trim()
+  const bearer = normalizeCloudflareApiToken(token)
   const base = apiBase.replace(/\/+$/, '')
 
   async function request(method, path, body) {
@@ -114,7 +165,7 @@ export function createCloudflareClient({
             .join('；')
           : ''
         const hint = response.status === 401 || response.status === 403
-          ? ' 请确认 API Token 的权限与账户/域名范围。'
+          ? ' 请确认 API Token 完整有效，且具有所需权限与账户/域名范围。'
           : ''
         throw new CloudflareApiError(
           `Cloudflare API 请求失败（${method} ${path}，HTTP ${response.status}）${details === '' ? '' : `：${details}`}${hint}`,
