@@ -14,7 +14,7 @@ export const DEFAULT_CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4
 const DEFAULT_TIMEOUT_MS = 15_000
 const PAGE_SIZE = 100
 const MAX_PAGES = 20 // shortcut: 2,000 entries per collection; revisit if accounts grow larger
-const ACCESS_SESSION_DURATION = '24h'
+const ACCESS_SESSION_DURATION = '720h'
 
 function hasNextPage(payload, itemCount, page) {
   const total = payload?.result_info?.total_pages

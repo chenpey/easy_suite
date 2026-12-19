@@ -14,7 +14,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.6.0` |
+| [EasyDSH](easydsh/) | `0.6.1` |
 <!-- versions:end -->
 
 ## Projects

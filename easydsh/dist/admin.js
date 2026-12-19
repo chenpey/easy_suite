@@ -1,4 +1,4 @@
-/* dsh-cloudflare-remote 0.6.0 | MIT */
+/* dsh-cloudflare-remote 0.6.1 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
@@ -221,7 +221,7 @@ var DEFAULT_CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
 var DEFAULT_TIMEOUT_MS = 15e3;
 var PAGE_SIZE = 100;
 var MAX_PAGES = 20;
-var ACCESS_SESSION_DURATION = "24h";
+var ACCESS_SESSION_DURATION = "720h";
 function hasNextPage(payload, itemCount, page) {
   const total = payload?.result_info?.total_pages;
   if (typeof total === "number" && Number.isFinite(total)) {
