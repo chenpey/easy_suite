@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { errorMessage } from '../../core/errors.js'
+import { errorMessage } from '../core/errors.js'
 
 const runFile = promisify(execFile)
 const KEYCHAIN_SERVICE = 'easyremote'

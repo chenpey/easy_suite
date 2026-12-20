@@ -1,11 +1,12 @@
 /**
- * CodeX adapter configuration: paths, loopback listener port and the optional
- * Cloudflare remote-access block. Tokens never live in this file.
+ * Standalone gateway runtime configuration: listener port, cloudflared path,
+ * active harness settings and optional Cloudflare remote-access block.
+ * Tokens never live in this file.
  */
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, join } from 'node:path'
-import { normalizeIssuer } from '../../core/access-jwt.js'
+import { normalizeIssuer } from '../core/access-jwt.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
   MAX_CLOCK_SKEW_SECONDS,
@@ -16,7 +17,7 @@ import {
   resolveSharedStateDir,
   requireAudience,
   requireClockSkew,
-} from '../../core/config.js'
+} from '../core/config.js'
 
 export {
   CLOUDFLARE_API_TOKEN_REF,
@@ -29,6 +30,8 @@ export {
 }
 
 export const DEFAULT_PORT = 4780
+export const DEFAULT_HARNESS = 'codex'
+const HARNESS_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const saveQueues = new Map()
 
 /** Resolve Easy Remote's state directory (`EASYREMOTE_HOME` overrides `~/.easyremote`). */
@@ -46,6 +49,14 @@ export function normalizePort(raw) {
   return port
 }
 
+export function normalizeHarnessName(raw) {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_HARNESS
+  if (typeof raw !== 'string') throw new Error('harness.name 必须是字符串')
+  const name = raw.trim().toLowerCase()
+  if (!HARNESS_NAME_PATTERN.test(name)) throw new Error(`无效的 harness 名称：${raw}`)
+  return name
+}
+
 function optionalPath(raw, field) {
   if (raw === undefined || raw === null) return ''
   if (typeof raw !== 'string') throw new Error(`${field} 必须是字符串`)
@@ -54,6 +65,18 @@ function optionalPath(raw, field) {
   const expanded = expandHome(value)
   if (!isAbsolute(expanded)) throw new Error(`${field} 必须是绝对路径（或 ~/ 开头）`)
   return expanded
+}
+
+function pickHarnessFields(raw, legacyCodexPath) {
+  const harness = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const name = normalizeHarnessName(harness.name)
+  const rawBinaryPath = harness.binaryPath !== undefined && harness.binaryPath !== null && harness.binaryPath !== ''
+    ? harness.binaryPath
+    : (name === DEFAULT_HARNESS ? legacyCodexPath : '')
+  return {
+    name,
+    binaryPath: optionalPath(rawBinaryPath, 'harness.binaryPath'),
+  }
 }
 
 function pickRemoteFields(raw) {
@@ -76,8 +99,8 @@ export function normalizeAppConfig(raw) {
   const config = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   return {
     port: normalizePort(config.port ?? DEFAULT_PORT),
-    codexPath: optionalPath(config.codexPath, 'codexPath'),
     cloudflaredPath: optionalPath(config.cloudflaredPath, 'cloudflaredPath'),
+    harness: pickHarnessFields(config.harness, config.codexPath),
     remote: pickRemoteFields(config.remote),
   }
 }

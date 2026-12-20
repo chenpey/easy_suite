@@ -4,8 +4,9 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tunnelNameFor } from '../src/core/cloudflare-api.js'
-import { CloudflaredSupervisor, buildChildEnv, sanitizeChildEnv } from '../src/core/cloudflared.js'
+import { buildChildEnv } from '../src/core/cloudflared-env.js'
 import { resolveSharedStateDir } from '../src/core/config.js'
+import { CloudflaredSupervisor, sanitizeChildEnv } from '../src/runtime/cloudflared.js'
 
 function fakeCloudflaredScript({ logFile, releaseFile }) {
   return `#!/usr/bin/env node

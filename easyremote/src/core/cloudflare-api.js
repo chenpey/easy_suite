@@ -6,181 +6,20 @@
  * policy, a Cloudflare Tunnel with a published application route, and its
  * CNAME. Secrets stay in memory here; callers own persistence and logging.
  */
-import { randomBytes } from 'node:crypto'
-import { constants as fsConstants } from 'node:fs'
-import { promises as fs } from 'node:fs'
-import { dirname, join } from 'node:path'
 import { normalizeIssuer } from './access-jwt.js'
 import { normalizePublicHostname } from './config.js'
+import { withFileLock } from './file-lock.js'
 
 export const DEFAULT_CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4'
 const DEFAULT_TIMEOUT_MS = 15_000
 const PAGE_SIZE = 100
 const MAX_PAGES = 20 // shortcut: 2,000 entries per collection; revisit if accounts grow larger
 const ACCESS_SESSION_DURATION = '720h'
-const INGRESS_LOCK_FILE = 'cloudflare-ingress.lock'
-// shortcut: 75s stale takeover, refresh if per-request timeouts grow past 15s
-const INGRESS_LOCK_STALE_MS = 75_000
-const INGRESS_LOCK_TIMEOUT_MS = 10_000
-const INGRESS_LOCK_POLL_MS = 50
 
-let memoryIngressQueue = Promise.resolve()
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function withMemoryLock(task) {
-  const run = memoryIngressQueue.then(task, task)
-  memoryIngressQueue = run.then(() => undefined, () => undefined)
-  return run
-}
-
-async function readLockSnapshot(lockPath) {
-  try {
-    const handle = await fs.open(lockPath, 'r')
-    try {
-      const raw = await handle.readFile('utf8')
-      const mtimeMs = (await handle.stat()).mtimeMs
-      return { raw, mtimeMs }
-    } finally {
-      await handle.close()
-    }
-  } catch (error) {
-    if (error?.code === 'ENOENT') return undefined
-    throw error
-  }
-}
-
-function lockCreatedAt(raw, mtimeMs) {
-  try {
-    const parsed = JSON.parse(raw)
-    if (typeof parsed?.createdAt === 'number' && Number.isFinite(parsed.createdAt)) return parsed.createdAt
-  } catch {
-    // Corrupt lock content falls back to its mtime for staleness.
-  }
-  return mtimeMs
-}
-
-function isLockStale(raw, mtimeMs) {
-  return Date.now() - lockCreatedAt(raw, mtimeMs) > INGRESS_LOCK_STALE_MS
-}
-
-async function restoreClaimedLock(claimPath, lockPath) {
-  try {
-    await fs.link(claimPath, lockPath)
-  } catch (error) {
-    if (error?.code === 'EEXIST' || error?.code === 'ENOENT') return
-    try {
-      await fs.copyFile(claimPath, lockPath, fsConstants.COPYFILE_EXCL)
-    } catch (copyError) {
-      if (copyError?.code !== 'EEXIST' && copyError?.code !== 'ENOENT') throw copyError
-    }
-  }
-}
-
-async function stealStaleLock(lockPath) {
-  const snapshot = await readLockSnapshot(lockPath)
-  if (snapshot === undefined) return false
-  if (!isLockStale(snapshot.raw, snapshot.mtimeMs)) return false
-  const claimPath = `${lockPath}.${randomBytes(8).toString('hex')}.stale`
-  try {
-    try {
-      await fs.rename(lockPath, claimPath)
-    } catch (error) {
-      if (error?.code === 'ENOENT') return false
-      throw error
-    }
-    // Re-check the lock actually claimed: another process may have released
-    // the stale lock and acquired a fresh one between our read and rename.
-    const claimed = await readLockSnapshot(claimPath)
-    if (claimed === undefined) return false
-    if (claimed.raw !== snapshot.raw || !isLockStale(claimed.raw, claimed.mtimeMs)) {
-      await restoreClaimedLock(claimPath, lockPath)
-      return false
-    }
-    return true
-  } finally {
-    try {
-      await fs.rm(claimPath, { force: true })
-    } catch {
-      // Unique claim paths are harmless if removal fails.
-    }
-  }
-}
-
-async function acquireFileLock(lockPath) {
-  await fs.mkdir(dirname(lockPath), { recursive: true, mode: 0o700 })
-  const token = randomBytes(12).toString('hex')
-  const deadline = Date.now() + INGRESS_LOCK_TIMEOUT_MS
-  for (;;) {
-    try {
-      const handle = await fs.open(lockPath, 'wx', 0o600)
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }), 'utf8')
-      } finally {
-        await handle.close()
-      }
-      return token
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error
-    }
-    await stealStaleLock(lockPath)
-    if (Date.now() >= deadline) {
-      throw new CloudflareApiError('等待 Cloudflare ingress 锁超时，请稍后重试。', { code: 'lock-timeout' })
-    }
-    await sleep(INGRESS_LOCK_POLL_MS)
-  }
-}
-
-async function releaseFileLock(lockPath, token) {
-  try {
-    const current = await readLockSnapshot(lockPath)
-    if (current === undefined) return
-    if (JSON.parse(current.raw)?.token !== token) return
-  } catch {
-    // Best-effort release; never remove a lock whose ownership cannot be confirmed.
-    return
-  }
-  const claimPath = `${lockPath}.${randomBytes(8).toString('hex')}.release`
-  try {
-    try {
-      await fs.rename(lockPath, claimPath)
-    } catch (error) {
-      if (error?.code === 'ENOENT') return
-      throw error
-    }
-    const snapshot = await readLockSnapshot(claimPath)
-    if (snapshot === undefined) return
-    let parsed
-    try {
-      parsed = JSON.parse(snapshot.raw)
-    } catch {
-      await restoreClaimedLock(claimPath, lockPath)
-      return
-    }
-    if (parsed?.token !== token) await restoreClaimedLock(claimPath, lockPath)
-  } catch {
-    // Best-effort release; never mask the task result.
-  } finally {
-    try {
-      await fs.rm(claimPath, { force: true })
-    } catch {
-      // Ignore cleanup failures.
-    }
-  }
-}
-
-async function withIngressLock(lockDir, task) {
-  const directory = typeof lockDir === 'string' ? lockDir.trim() : ''
-  if (directory === '') return withMemoryLock(task)
-  const lockPath = join(directory, INGRESS_LOCK_FILE)
-  const token = await acquireFileLock(lockPath)
-  try {
-    return await task()
-  } finally {
-    await releaseFileLock(lockPath, token)
-  }
+function withIngressLock(lockDir, task) {
+  return withFileLock(lockDir, task, {
+    onTimeout: () => new CloudflareApiError('等待 Cloudflare ingress 锁超时，请稍后重试。', { code: 'lock-timeout' }),
+  })
 }
 
 class PutFailure extends Error {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,13 +10,17 @@ import {
   normalizePublicHostname,
   saveConfig,
   configPath,
-} from '../src/adapters/codex/config.js'
+} from '../src/runtime/config.js'
+import { createServiceConfigSummary } from '../src/runtime/cli.js'
 
 test('defaultConfig uses the documented port and no remote access', () => {
   assert.deepEqual(defaultConfig(), {
     port: 4780,
-    codexPath: '',
     cloudflaredPath: '',
+    harness: {
+      name: 'codex',
+      binaryPath: '',
+    },
     remote: {
       enabled: false,
       publicHostname: '',
@@ -33,7 +37,7 @@ test('config round-trips and is written with owner-only permissions', async () =
   const home = await mkdtemp(join(tmpdir(), 'easyremote-config-'))
   const saved = await saveConfig(home, {
     port: 5000,
-    codexPath: '~/bin/codex',
+    harness: { name: 'codex', binaryPath: '~/bin/codex' },
     remote: {
       enabled: true,
       publicHostname: 'codex.example.com',
@@ -44,7 +48,8 @@ test('config round-trips and is written with owner-only permissions', async () =
     },
   })
   assert.equal(saved.port, 5000)
-  assert.ok(saved.codexPath.endsWith('/bin/codex'))
+  assert.equal(saved.harness.name, 'codex')
+  assert.ok(saved.harness.binaryPath.endsWith('/bin/codex'))
   assert.equal(saved.remote.publicHostname, 'codex.example.com')
   const loaded = await loadConfig(home)
   assert.deepEqual(loaded, saved)
@@ -94,4 +99,35 @@ test('saveConfig serializes concurrent writes per home and leaves no temp files'
   if (process.platform !== 'win32') {
     assert.equal((await stat(configPath(home))).mode & 0o777, 0o600)
   }
+})
+
+test('loadConfig migrates legacy codexPath into harness.binaryPath and saveConfig writes only the new schema', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'easyremote-config-legacy-'))
+  await writeFile(configPath(home), JSON.stringify({
+    port: 4880,
+    codexPath: '~/custom/bin/codex',
+  }, null, 2))
+  const loaded = await loadConfig(home)
+  assert.equal(loaded.port, 4880)
+  assert.equal(loaded.harness.name, 'codex')
+  assert.ok(loaded.harness.binaryPath.endsWith('/custom/bin/codex'))
+
+  const saved = await saveConfig(home, loaded)
+  assert.equal(saved.harness.binaryPath, loaded.harness.binaryPath)
+  const raw = JSON.parse(await readFile(configPath(home), 'utf8'))
+  assert.equal('codexPath' in raw, false)
+  assert.equal(raw.harness.binaryPath, loaded.harness.binaryPath)
+})
+
+test('doctor config summary reuses normalizeAppConfig to migrate legacy codexPath', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'easyremote-doctor-legacy-'))
+  await writeFile(configPath(home), JSON.stringify({
+    port: 4990,
+    codexPath: '~/legacy/bin/codex',
+  }, null, 2))
+  const summary = await createServiceConfigSummary(home)
+  assert.equal(summary.port, 4990)
+  assert.equal(summary.harness.name, 'codex')
+  assert.ok(summary.harness.binaryPath.endsWith('/legacy/bin/codex'))
+  assert.match(summary.summary, /远程访问未启用/)
 })

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createService } from '../src/adapters/codex/service.js'
+import { createService } from '../src/runtime/service.js'
 
 const silentLogger = { info() {}, warn() {}, error() {} }
 
@@ -46,7 +46,7 @@ function nextReady(appServer) {
   })
 }
 
-test('restartCodex reconnects when the resolved binary path is unchanged', { skip: process.platform === 'win32' }, async (t) => {
+test('restartHarness reconnects when the resolved binary path is unchanged', { skip: process.platform === 'win32' }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'easyremote-service-restart-'))
   const binary = join(home, 'fake-codex.cjs')
   const logFile = join(home, 'spawns.log')
@@ -55,8 +55,8 @@ test('restartCodex reconnects when the resolved binary path is unchanged', { ski
   await chmod(binary, 0o755)
   await writeFile(join(home, 'config.json'), JSON.stringify({
     port: 4780,
-    codexPath: binary,
     cloudflaredPath: '',
+    harness: { name: 'codex', binaryPath: binary },
     remote: { enabled: false },
   }))
 
@@ -68,7 +68,7 @@ test('restartCodex reconnects when the resolved binary path is unchanged', { ski
   })
   t.after(async () => {
     await service.gateway.stop()
-    await service.appServer.stop()
+    await service.harness.stop()
     await rm(home, { recursive: true, force: true })
   })
   try {
@@ -88,13 +88,13 @@ test('restartCodex reconnects when the resolved binary path is unchanged', { ski
       return []
     }
   }
-  const firstReady = nextReady(service.appServer)
-  service.appServer.start()
+  const firstReady = nextReady(service.harness.appServer)
+  service.harness.start()
   await firstReady
   assert.equal((await spawns()).length, 1)
 
-  const secondReady = nextReady(service.appServer)
-  const response = await fetch(`${service.gateway.address()}/api/setup/restart-codex`, {
+  const secondReady = nextReady(service.harness.appServer)
+  const response = await fetch(`${service.gateway.address()}/api/setup/restart-harness`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-requested-with': 'easyremote' },
     body: '{}',

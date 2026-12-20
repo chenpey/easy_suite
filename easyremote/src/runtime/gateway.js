@@ -11,10 +11,9 @@ import { createReadStream, promises as fs } from 'node:fs'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isIdentityAllowed, verifyAccessJwt } from '../../core/access-jwt.js'
-import { isLoopbackHostname } from '../../core/config.js'
-import { HttpError, errorMessage } from '../../core/errors.js'
-import { RpcError } from './codex-app-server.js'
+import { isIdentityAllowed, verifyAccessJwt } from '../core/access-jwt.js'
+import { isLoopbackHostname } from '../core/config.js'
+import { HttpError, errorMessage } from '../core/errors.js'
 import {
   SESSION_COOKIE,
   buildSessionCookie,
@@ -22,9 +21,9 @@ import {
   createSessionToken,
   readCookie,
   verifySessionToken,
-} from '../../core/session.js'
+} from './session.js'
 
-const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'web')
+const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web')
 const MAX_JSON_BACKEND_BYTES = 512 * 1024
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_UPLOAD_CONCURRENCY = 4
@@ -35,6 +34,7 @@ const MAX_SSE_CLIENTS = 32
 const MAX_SSE_BUFFER_BYTES = 256 * 1024
 const SW_CACHE_VERSION_TOKEN = '__EASYREMOTE_CACHE_VERSION__'
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const ASSET_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const UPLOAD_TYPES = new Map([
   ['.png', 'image'],
   ['.jpg', 'image'],
@@ -71,6 +71,14 @@ export function isPathContained(real, root, platform = process.platform) {
   const separator = platform === 'win32' ? '\\' : '/'
   const prefix = base.endsWith(separator) ? base : `${base}${separator}`
   return target.startsWith(prefix)
+}
+
+/** Validate a relative asset path under `/assets/` (supports nested subdirectories). */
+export function isValidAssetPath(relativePath) {
+  if (typeof relativePath !== 'string' || relativePath === '') return false
+  const segments = relativePath.split('/')
+  if (segments.length > 6) return false
+  return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..' && ASSET_SEGMENT.test(segment))
 }
 
 /** Deterministic short version of the shipped web assets plus the gateway version. */
@@ -111,6 +119,7 @@ export function renderServiceWorker(source, version) {
   if (!source.includes(SW_CACHE_VERSION_TOKEN)) throw new Error('Service Worker 缺少缓存版本占位符')
   return source.replaceAll(SW_CACHE_VERSION_TOKEN, normalized)
 }
+
 const STATIC_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
@@ -257,7 +266,7 @@ export class Gateway {
   #home
   #version
   #logger
-  #bridge
+  #harness
   #service
   #sessionSecret
   #server
@@ -269,11 +278,11 @@ export class Gateway {
   #uploadTimeoutMs
   #webAssetVersion
 
-  constructor({ home, version, logger, bridge, service, sessionSecret, uploadTimeoutMs = UPLOAD_TIMEOUT_MS }) {
+  constructor({ home, version, logger, harness, service, sessionSecret, uploadTimeoutMs = UPLOAD_TIMEOUT_MS }) {
     this.#home = home
     this.#version = version
     this.#logger = logger
-    this.#bridge = bridge
+    this.#harness = harness
     this.#service = service
     this.#sessionSecret = sessionSecret
     this.#uploadTimeoutMs = uploadTimeoutMs
@@ -355,7 +364,6 @@ export class Gateway {
   }
 
   #authenticate(req) {
-    const config = this.#service.getConfig()
     const { remote, jwks } = this.#service.getRemote()
     const host = parseHost(req.headers.host)
     if (host === undefined) return { ok: false, status: 400, message: '缺少或无效的 Host 请求头' }
@@ -377,8 +385,7 @@ export class Gateway {
         }
         return { ok: true, local: false, host, claims: session }
       }
-      // Tokens issued for another hostname/audience (or the old format) fall
-      // through to a fresh Access JWT verification.
+      // Tokens issued for another hostname/audience fall through to a fresh Access JWT check.
     }
     const accessToken = (typeof req.headers['cf-access-jwt-assertion'] === 'string'
       ? req.headers['cf-access-jwt-assertion']
@@ -421,8 +428,6 @@ export class Gateway {
       sendJson(res, 400, { ok: false, error: { code: 'bad-host', message: '缺少或无效的 Host 请求头' } })
       return
     }
-    // Health check is intentionally reachable without Access for readiness probes,
-    // but only on a recognized Host (loopback or the configured public hostname).
     if (pathname === '/api/health' && method === 'GET') {
       const { remote } = this.#service.getRemote()
       const loopback = isLoopbackHostname(host.hostname)
@@ -485,7 +490,7 @@ export class Gateway {
     }
     if (method === 'GET' && pathname.startsWith('/assets/')) {
       const name = pathname.slice('/assets/'.length)
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+      if (!isValidAssetPath(name)) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } })
         return
       }
@@ -523,10 +528,10 @@ export class Gateway {
         return
       }
       try {
-        const result = await this.#bridge.rpc(body.method, body.params)
+        const result = await this.#harness.rpc(body.method, body.params)
         sendJson(res, 200, { ok: true, result }, extraHeaders)
       } catch (error) {
-        const payload = error instanceof RpcError
+        const payload = typeof error?.toJSON === 'function'
           ? error.toJSON()
           : { code: -32000, message: errorMessage(error) }
         sendJson(res, 200, { ok: false, error: payload }, extraHeaders)
@@ -540,7 +545,7 @@ export class Gateway {
         return
       }
       try {
-        const result = this.#bridge.respondToServerRequest(body.requestId, { result: body.result, error: body.error })
+        const result = this.#harness.respondToServerRequest(body.requestId, { result: body.result, error: body.error })
         sendJson(res, 200, { ok: true, ...result }, extraHeaders)
       } catch (error) {
         const status = typeof error?.statusCode === 'number' ? error.statusCode : 400
@@ -583,8 +588,8 @@ export class Gateway {
       result = await this.#service.provision(body)
     } else if (pathname === '/api/setup/clear-credential') {
       result = await this.#service.clearCredential(body)
-    } else if (pathname === '/api/setup/restart-codex') {
-      result = await this.#service.restartCodex()
+    } else if (pathname === '/api/setup/restart-harness') {
+      result = await this.#service.restartHarness()
     } else {
       sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '接口不存在' } }, extraHeaders)
       return
@@ -708,8 +713,8 @@ export class Gateway {
       throw error
     }
     const candidates = [join(this.#home, 'uploads')]
-    if (typeof this.#bridge.getWorkspaceRoots === 'function') {
-      for (const root of this.#bridge.getWorkspaceRoots() ?? []) candidates.push(root)
+    if (typeof this.#harness.getWorkspaceRoots === 'function') {
+      for (const root of this.#harness.getWorkspaceRoots() ?? []) candidates.push(root)
     }
     for (const candidate of candidates) {
       if (typeof candidate !== 'string' || candidate === '') continue
@@ -865,10 +870,10 @@ export class Gateway {
       } else if (event.type === 'serverRequestResolved') {
         send('serverRequestResolved', { requestId: event.requestId })
       } else if (event.type === 'status') {
-        send('status', { bridge: event.bridge })
+        send('status', { harness: event.bridge ?? event.harness })
       }
     }
-    this.#bridge.on('event', onEvent)
+    this.#harness.on('event', onEvent)
     const heartbeat = setInterval(() => {
       write(': ping\n\n')
     }, 20_000)
@@ -878,7 +883,7 @@ export class Gateway {
       if (cleaned) return
       cleaned = true
       clearInterval(heartbeat)
-      this.#bridge.off('event', onEvent)
+      this.#harness.off('event', onEvent)
       this.#sseClients.delete(clientId)
     }
     const close = () => {
@@ -891,8 +896,8 @@ export class Gateway {
     res.on('error', cleanup)
     write('retry: 3000\n\n')
     send('ready', {
-      pendingServerRequests: this.#bridge.getPendingRequests(),
-      bridge: this.#bridge.status(),
+      pendingServerRequests: this.#harness.getPendingRequests(),
+      harness: this.#harness.status(),
       serverTime: Date.now(),
     })
   }

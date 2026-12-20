@@ -6,8 +6,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Gateway } from '../src/adapters/codex/gateway.js'
-import { SESSION_COOKIE, createSessionToken } from '../src/core/session.js'
+import { Gateway } from '../src/runtime/gateway.js'
+import { SESSION_COOKIE, createSessionToken } from '../src/runtime/session.js'
 
 class FakeBridge extends EventEmitter {
   async rpc(method, params) {
@@ -30,8 +30,8 @@ class FakeBridge extends EventEmitter {
 function fakeService(remote = undefined) {
   const config = {
     port: 4780,
-    codexPath: '',
     cloudflaredPath: '',
+    harness: { name: 'codex', binaryPath: '' },
     remote: { enabled: remote !== undefined, publicHostname: remote?.publicHostname ?? '' },
   }
   return {
@@ -51,9 +51,9 @@ function fakeService(remote = undefined) {
         config,
         remote: { active: false, publicHostname: '' },
         credentials: { apiToken: false, tunnelToken: false },
-        codex: { binary: 'codex', error: '' },
+        harness: { id: 'codex', label: 'Codex CLI', binary: 'codex', error: '' },
         tunnel: { phase: 'disabled', connected: false },
-        bridge: { state: 'ready', ready: true },
+        harnessStatus: { state: 'ready', ready: true },
       }
     },
     async saveSetup(body) {
@@ -66,7 +66,7 @@ function fakeService(remote = undefined) {
     async clearCredential() {
       return {}
     },
-    async restartCodex() {
+    async restartHarness() {
       return {}
     },
     async revokeSessions() {
@@ -83,7 +83,7 @@ async function startGateway(t) {
   const gateway = new Gateway({
     home,
     version: '0.1.0',
-    bridge: new FakeBridge(),
+    harness: new FakeBridge(),
     service,
     sessionSecret,
   })
@@ -129,7 +129,7 @@ test('gateway serves the mobile app and enforces local host/origin checks', asyn
   const index = await fetch(`${address}/`)
   assert.equal(index.status, 200)
   assert.match(await index.text(), /Easy Remote/)
-  const script = await fetch(`${address}/assets/app.js`)
+  const script = await fetch(`${address}/assets/shell/app.js`)
   assert.equal(script.status, 200)
   assert.match(await script.text(), /Easy Remote/)
   const health = await fetch(`${address}/api/health`)

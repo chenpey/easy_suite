@@ -1,6 +1,6 @@
 {
   "name": "dsh-easy-remote",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH adapter for Easy Remote: expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access.",
   "license": "MIT",
   "type": "module",

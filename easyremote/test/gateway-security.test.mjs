@@ -11,8 +11,8 @@ import {
   cleanupUploads,
   isAbsoluteHostPath,
   isPathContained,
-} from '../src/adapters/codex/gateway.js'
-import { SESSION_COOKIE, createSessionToken } from '../src/core/session.js'
+} from '../src/runtime/gateway.js'
+import { SESSION_COOKIE, createSessionToken } from '../src/runtime/session.js'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n0sAAAAASUVORK5CYII=', 'base64')
 
@@ -43,8 +43,8 @@ class FakeBridge extends EventEmitter {
 function fakeService(remote = undefined) {
   const config = {
     port: 4780,
-    codexPath: '',
     cloudflaredPath: '',
+    harness: { name: 'codex', binaryPath: '' },
     remote: { enabled: remote !== undefined, publicHostname: remote?.publicHostname ?? '' },
   }
   return {
@@ -64,9 +64,9 @@ function fakeService(remote = undefined) {
         config,
         remote: { active: false, publicHostname: '' },
         credentials: { apiToken: false, tunnelToken: false },
-        codex: { binary: 'codex', error: '' },
+        harness: { id: 'codex', label: 'Codex CLI', binary: 'codex', error: '' },
         tunnel: { phase: 'disabled', connected: false },
-        bridge: { state: 'ready', ready: true },
+        harnessStatus: { state: 'ready', ready: true },
       }
     },
     async saveSetup() {
@@ -78,7 +78,7 @@ function fakeService(remote = undefined) {
     async clearCredential() {
       return {}
     },
-    async restartCodex() {
+    async restartHarness() {
       return {}
     },
     async revokeSessions() {
@@ -112,7 +112,7 @@ async function startGateway(t) {
   const gateway = new Gateway({
     home,
     version: '0.1.0',
-    bridge,
+    harness: bridge,
     service,
     sessionSecret,
   })
@@ -575,7 +575,7 @@ test('cleanupUploads removes expired uploads and Gateway.start runs it', async (
   const gateway = new Gateway({
     home,
     version: '0.1.0',
-    bridge: new FakeBridge(),
+    harness: new FakeBridge(),
     service: fakeService(),
     sessionSecret: randomBytes(32),
   })

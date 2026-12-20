@@ -23,8 +23,8 @@ import {
   createCloudflareClient,
   normalizeCloudflareApiToken,
   provisionCloudflare,
-} from './cloudflare-api.js'
-import { errorMessage } from './errors.js'
+} from '../../../core/cloudflare-api.js'
+import { errorMessage } from '../../../core/errors.js'
 
 export const name = 'easy-remote-admin'
 export const inject = ['webServer', 'configEditor', 'credentials']

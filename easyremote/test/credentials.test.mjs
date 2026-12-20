@@ -8,7 +8,7 @@ import {
   buildKeychainAddCommand,
   createCredentialStore,
   quoteKeychainArg,
-} from '../src/adapters/codex/credentials.js'
+} from '../src/runtime/credentials.js'
 
 test('buildKeychainAddCommand quotes and escapes values for security -i', () => {
   const command = buildKeychainAddCommand('CLOUDFLARE_API_TOKEN', 'abc"def\\ghi')

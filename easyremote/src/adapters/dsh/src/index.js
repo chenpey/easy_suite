@@ -14,12 +14,12 @@ import {
   hasCookie,
   isAccessLoginNavigation,
 } from './access-login-retry.js'
-import { JwksCache, isIdentityAllowed, verifyAccessJwt } from './access-jwt.js'
-import { syncCloudflareIngress, tunnelNameFor } from './cloudflare-api.js'
+import { JwksCache, isIdentityAllowed, verifyAccessJwt } from '../../../core/access-jwt.js'
+import { syncCloudflareIngress, tunnelNameFor } from '../../../core/cloudflare-api.js'
 import { CloudflaredSupervisor, buildIngressConfig, resolveCloudflaredExecutable } from './cloudflared.js'
 import { CLOUDFLARE_API_TOKEN_REF, isLoopbackHostname, normalizeConfig, TUNNEL_TOKEN_REF } from './config.js'
 import { resolveSharedStateDir } from '../../../core/config.js'
-import { errorMessage } from './errors.js'
+import { errorMessage } from '../../../core/errors.js'
 import { assertReadableRegularFile } from './files.js'
 import { PeerStore } from './peers.js'
 import { probeTrustedHost } from './trust-probe.js'

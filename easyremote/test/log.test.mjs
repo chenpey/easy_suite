@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createLogger } from '../src/core/log.js'
+import { createLogger } from '../src/runtime/log.js'
 
 test('createLogger rotates files synchronously by size and keeps maxFiles total files', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'easyremote-log-'))

@@ -1,14 +1,14 @@
 /**
- * Wires the CodeX adapter together: config, credential store, app-server bridge,
- * HTTP gateway, Cloudflare Access JWKS and the cloudflared supervisor.
+ * Wires Easy Remote's standalone runtime together: config, credential store,
+ * active harness, HTTP gateway, Cloudflare Access JWKS and cloudflared supervisor.
  */
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
-import { JwksCache } from '../../core/access-jwt.js'
-import { Bridge } from './bridge.js'
-import { syncCloudflareIngress, tunnelNameFor } from '../../core/cloudflare-api.js'
-import { CodexAppServer } from './codex-app-server.js'
-import { CloudflaredSupervisor, resolveExecutable, sanitizeChildEnv } from '../../core/cloudflared.js'
+import { JwksCache } from '../core/access-jwt.js'
+import { syncCloudflareIngress, tunnelNameFor } from '../core/cloudflare-api.js'
+import { errorMessage } from '../core/errors.js'
+import { createHarness } from '../harnesses/registry.js'
+import { CloudflaredSupervisor, sanitizeChildEnv } from './cloudflared.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
   TUNNEL_TOKEN_REF,
@@ -18,10 +18,9 @@ import {
   resolveHome,
 } from './config.js'
 import { createCredentialStore } from './credentials.js'
-import { errorMessage } from '../../core/errors.js'
 import { Gateway } from './gateway.js'
-import { createLogger } from '../../core/log.js'
-import { loadSessionSecret, rotateSessionSecret } from '../../core/session.js'
+import { createLogger } from './log.js'
+import { loadSessionSecret, rotateSessionSecret } from './session.js'
 import {
   clearCredential,
   describeSetup,
@@ -33,7 +32,7 @@ const INGRESS_SYNC_TIMEOUT_MS = 8_000
 
 export async function readVersion() {
   try {
-    const text = await fs.readFile(new URL('../../../package.json', import.meta.url), 'utf8')
+    const text = await fs.readFile(new URL('../../package.json', import.meta.url), 'utf8')
     const parsed = JSON.parse(text)
     return typeof parsed.version === 'string' ? parsed.version : '0.0.0'
   } catch {
@@ -47,6 +46,8 @@ export async function createService({
   fetchImpl = globalThis.fetch,
   platform = process.platform,
   env = process.env,
+  harnessName,
+  harness: injectedHarness,
 } = {}) {
   const version = await readVersion()
   let config = await loadConfig(home)
@@ -54,43 +55,19 @@ export async function createService({
   let sessionSecret = await loadSessionSecret(home)
   const childEnv = sanitizeChildEnv(env)
 
-  let codexBinary = ''
-  let codexError = ''
-  async function resolveCodex() {
-    try {
-      codexBinary = await resolveExecutable('codex', config.codexPath, [
-        env.HOME ? `${env.HOME}/.local/bin` : '',
-        env.HOME ? `${env.HOME}/.pi/agent/bin` : '',
-      ].filter(Boolean))
-      codexError = ''
-    } catch (error) {
-      codexBinary = ''
-      codexError = errorMessage(error)
-    }
-  }
-  await resolveCodex()
-
-  const appServer = new CodexAppServer({
-    binary: codexBinary === '' ? 'codex' : codexBinary,
+  const activeHarnessName = harnessName ?? config.harness.name
+  const harness = injectedHarness ?? await createHarness(activeHarnessName, {
+    config: config.harness,
     logger,
     version,
     env: childEnv,
     platform,
   })
-  const bridge = new Bridge({ appServer, logger, env: childEnv, platform })
+
   const supervisor = new CloudflaredSupervisor({ logger, home })
   let remoteState = { remote: undefined, jwks: undefined, error: undefined }
   let tunnelGeneration = 0
   let stopping = false
-
-  function codexInfo() {
-    return {
-      binary: codexError === '' ? codexBinary : '',
-      configuredPath: config.codexPath,
-      error: codexError,
-      version,
-    }
-  }
 
   async function startTunnel(remote, generation) {
     let token
@@ -158,16 +135,6 @@ export async function createService({
     }
   }
 
-  async function refreshCodexBinary({ forceRestart = false } = {}) {
-    const previous = codexBinary
-    await resolveCodex()
-    if (codexBinary !== '' && codexBinary !== previous) {
-      await appServer.setBinary(codexBinary)
-    } else if (forceRestart) {
-      await appServer.restart()
-    }
-  }
-
   let gateway
   const service = {
     getConfig() {
@@ -182,26 +149,29 @@ export async function createService({
         config,
         credentials,
         version,
-        codex: codexInfo(),
+        harness: harness.describe(),
       })
       return {
         ...setup,
         userHome: homedir(),
         tunnel: supervisor.status(),
-        bridge: bridge.status(),
+        harnessStatus: harness.status(),
       }
     },
     async saveSetup(body) {
       const previousPort = config.port
+      const previousHarnessName = config.harness.name
       const result = await saveSetup({ home, current: config, credentials, body })
       config = normalizeAppConfig(result.config)
       applyRemote(config)
-      await refreshCodexBinary()
-      const restartRequired = config.port !== previousPort
+      const restartRequired = config.port !== previousPort || config.harness.name !== previousHarnessName
+      if (config.harness.name === previousHarnessName && typeof harness.updateConfig === 'function') {
+        await harness.updateConfig(config.harness)
+      }
       return {
         ...result,
         restartRequired,
-        ...(restartRequired ? { message: '端口修改已保存，需要重启 Easy Remote 服务后生效' } : {}),
+        ...(restartRequired ? { message: '端口或 Harness 修改已保存，需要重启 Easy Remote 服务后生效' } : {}),
       }
     },
     async provision(body) {
@@ -220,8 +190,8 @@ export async function createService({
     async clearCredential(body) {
       return clearCredential({ current: config, credentials, body })
     },
-    async restartCodex() {
-      await refreshCodexBinary({ forceRestart: true })
+    async restartHarness() {
+      await harness.restart()
       return {}
     },
     async revokeSessions() {
@@ -236,7 +206,7 @@ export async function createService({
     home,
     version,
     logger,
-    bridge,
+    harness,
     service,
     sessionSecret,
   })
@@ -250,13 +220,12 @@ export async function createService({
       return config
     },
     gateway,
-    appServer,
-    bridge,
+    harness,
     supervisor,
     async start({ port = config.port } = {}) {
       stopping = false
       await gateway.start(port)
-      appServer.start()
+      harness.start()
       applyRemote(config)
       return gateway.address()
     },
@@ -266,7 +235,7 @@ export async function createService({
       if (remoteState.jwks !== undefined) remoteState.jwks.stop()
       await gateway.stop()
       await supervisor.stop()
-      await appServer.stop()
+      await harness.stop()
     },
   }
 }

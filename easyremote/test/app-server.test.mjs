@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CodexAppServer, JsonLineReader } from '../src/adapters/codex/codex-app-server.js'
+import { CodexAppServer, JsonLineReader } from '../src/harnesses/codex/codex-app-server.js'
 
 function fakeAppServerScript({ logFile, releaseFile }) {
   return `#!/usr/bin/env node

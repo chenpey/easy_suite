@@ -9,7 +9,7 @@ import {
   syncCloudflareIngress,
   tunnelNameFor,
   withPublishedApplication,
-} from '../src/cloudflare-api.js'
+} from '../../../core/cloudflare-api.js'
 
 const HOST = 'dsh.example.com'
 const SERVICE = 'http://127.0.0.1:3080'

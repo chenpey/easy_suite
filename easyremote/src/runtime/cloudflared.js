@@ -4,66 +4,24 @@
  * never the tunnel token.
  */
 import { spawn } from 'node:child_process'
-import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
-import { errorMessage } from './errors.js'
+import { buildChildEnv } from '../core/cloudflared-env.js'
+import { errorMessage } from '../core/errors.js'
+import { resolveExecutable } from '../core/executable.js'
+
+export { buildChildEnv, resolveExecutable }
 
 const MAX_BACKOFF_MS = 30_000
 const OUTPUT_RING_BYTES = 8 * 1024
 const CONNECTED_PATTERN = /Registered tunnel connection/i
-const FALLBACK_PATHS = ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared']
 
-export function buildChildEnv(ambient = process.env, { token } = {}) {
-  const env = { ...ambient }
-  for (const key of Object.keys(env)) {
-    // Intentional undefined tombstones: DSH merges this env over the host env,
-    // so deleting the key would let the host's TUNNEL_*/CLOUDFLARE_* value leak through.
-    if (/^(?:TUNNEL_|CLOUDFLARE_)/i.test(key)) env[key] = undefined
-  }
-  env.TUNNEL_LOGLEVEL = 'info'
-  if (token !== undefined) env.TUNNEL_TOKEN = token
-  return env
-}
-
-/** Copy ambient env with every TUNNEL_* / CLOUDFLARE_* key removed for the Codex child tree. */
+/** Copy ambient env with every TUNNEL_* / CLOUDFLARE_* key removed for harness child trees. */
 export function sanitizeChildEnv(ambient = process.env) {
   const env = {}
   for (const [key, value] of Object.entries(ambient ?? {})) {
     if (!/^(?:TUNNEL_|CLOUDFLARE_)/i.test(key)) env[key] = value
   }
   return env
-}
-
-async function isExecutable(path) {
-  if (path === '') return false
-  try {
-    await access(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export async function resolveExecutable(name, configuredPath = '', extraDirs = []) {
-  if (configuredPath !== '') {
-    if (await isExecutable(configuredPath)) return configuredPath
-    throw new Error(`指定的可执行文件不存在或不可执行：${configuredPath}`)
-  }
-  const dirs = [
-    ...(typeof process.env.PATH === 'string' ? process.env.PATH.split(delimiter) : []),
-    ...extraDirs,
-    ...FALLBACK_PATHS.map((item) => item.slice(0, item.lastIndexOf('/'))),
-  ]
-  const seen = new Set()
-  for (const dir of dirs) {
-    if (dir === '' || seen.has(dir)) continue
-    seen.add(dir)
-    const candidate = join(dir, name)
-    if (await isExecutable(candidate)) return candidate
-  }
-  throw new Error(`找不到可执行的 ${name}；请在设置中填写绝对路径，或确认它已加入 PATH`)
 }
 
 export async function resolveCloudflaredExecutable(configuredPath = '') {

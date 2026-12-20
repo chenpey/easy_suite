@@ -4,7 +4,9 @@
  * through the local loopback listener (enforced by the gateway).
  */
 import { isAbsolute } from 'node:path'
-import { CloudflareApiError, normalizeCloudflareApiToken, provisionCloudflare } from '../../core/cloudflare-api.js'
+import { CloudflareApiError, normalizeCloudflareApiToken, provisionCloudflare } from '../core/cloudflare-api.js'
+import { HttpError, errorMessage } from '../core/errors.js'
+import { getHarnessDescriptor } from '../harnesses/registry.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
   MAX_CLOCK_SKEW_SECONDS,
@@ -12,12 +14,12 @@ import {
   expandHome,
   normalizeAllowedIdentities,
   normalizeAppConfig,
+  normalizeHarnessName,
   normalizePort,
   normalizePublicHostname,
   normalizeRemoteConfig,
   saveConfig,
 } from './config.js'
-import { HttpError, errorMessage } from '../../core/errors.js'
 
 const MAX_TOKEN_LENGTH = 4096
 const TUNNEL_TOKEN_REF_NAME = TUNNEL_TOKEN_REF
@@ -31,8 +33,11 @@ export function publicConfig(config) {
   const normalized = normalizeAppConfig(config)
   return {
     port: normalized.port,
-    codexPath: normalized.codexPath,
     cloudflaredPath: normalized.cloudflaredPath,
+    harness: {
+      name: normalized.harness.name,
+      binaryPath: normalized.harness.binaryPath,
+    },
     remote: {
       enabled: normalized.remote.enabled,
       publicHostname: normalized.remote.publicHostname,
@@ -53,7 +58,7 @@ async function credentialFlags(credentials) {
   return { apiToken, tunnelToken }
 }
 
-export async function describeSetup({ home, config, credentials, version, codex }) {
+export async function describeSetup({ home, config, credentials, version, harness }) {
   let remoteError
   let normalizedRemote
   try {
@@ -71,7 +76,7 @@ export async function describeSetup({ home, config, credentials, version, codex 
       publicHostname: normalizedRemote?.publicHostname ?? config.remote.publicHostname,
     },
     credentials: await credentialFlags(credentials),
-    codex,
+    harness,
   }
 }
 
@@ -169,8 +174,20 @@ export async function saveSetup({ home, current, credentials, body }) {
       throw new HttpError(errorMessage(error), 400)
     }
   }
-  const codexPath = optionalAbsolutePath(optionalString(body.codexPath, 'codexPath'), 'codexPath')
-  if (codexPath !== undefined) config.codexPath = codexPath
+  if (body.harness !== undefined) {
+    if (!isRecord(body.harness)) throw new HttpError('harness 必须是 JSON 对象', 400)
+    if (body.harness.name !== undefined) {
+      try {
+        const name = normalizeHarnessName(body.harness.name)
+        getHarnessDescriptor(name)
+        config.harness.name = name
+      } catch (error) {
+        throw new HttpError(errorMessage(error), 400)
+      }
+    }
+    const binaryPath = optionalAbsolutePath(optionalString(body.harness.binaryPath, 'harness.binaryPath'), 'harness.binaryPath')
+    if (binaryPath !== undefined) config.harness.binaryPath = binaryPath
+  }
   const cloudflaredPath = optionalAbsolutePath(optionalString(body.cloudflaredPath, 'cloudflaredPath'), 'cloudflaredPath')
   if (cloudflaredPath !== undefined) config.cloudflaredPath = cloudflaredPath
 

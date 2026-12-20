@@ -13,7 +13,7 @@ import {
   readCookie,
   rotateSessionSecret,
   verifySessionToken,
-} from '../src/core/session.js'
+} from '../src/runtime/session.js'
 
 test('session tokens verify, expire and reject tampering', () => {
   const secret = randomBytes(32)

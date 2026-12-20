@@ -9,7 +9,7 @@ import {
   normalizeIssuer,
   parseJwks,
   verifyAccessJwt,
-} from '../src/access-jwt.js'
+} from '../../../core/access-jwt.js'
 import { authenticateRequest, candidateTokens } from '../src/index.js'
 
 const ISSUER = 'https://team.cloudflareaccess.com'

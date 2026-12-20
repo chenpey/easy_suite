@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url'
 import {
   Gateway,
   computeWebAssetVersion,
+  isValidAssetPath,
   renderServiceWorker,
-} from '../src/adapters/codex/gateway.js'
+} from '../src/runtime/gateway.js'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n0sAAAAASUVORK5CYII=', 'base64')
 const WEB_ROOT = fileURLToPath(new URL('../web', import.meta.url))
@@ -42,8 +43,8 @@ class FakeBridge extends EventEmitter {
 function fakeService() {
   const config = {
     port: 4780,
-    codexPath: '',
     cloudflaredPath: '',
+    harness: { name: 'codex', binaryPath: '' },
     remote: { enabled: false, publicHostname: '' },
   }
   return {
@@ -62,9 +63,9 @@ function fakeService() {
         config,
         remote: { active: false, publicHostname: '' },
         credentials: { apiToken: false, tunnelToken: false },
-        codex: { binary: 'codex', error: '' },
+        harness: { id: 'codex', label: 'Codex CLI', binary: 'codex', error: '' },
         tunnel: { phase: 'disabled', connected: false },
-        bridge: { state: 'ready', ready: true },
+        harnessStatus: { state: 'ready', ready: true },
       }
     },
   }
@@ -76,7 +77,7 @@ async function startGateway(t, { uploadTimeoutMs } = {}) {
   const gateway = new Gateway({
     home,
     version: '0.1.0',
-    bridge,
+    harness: bridge,
     service: fakeService(),
     sessionSecret: randomBytes(32),
     uploadTimeoutMs,
@@ -192,6 +193,10 @@ test('computeWebAssetVersion is deterministic and changes with content or versio
   assert.ok(rendered.includes("const CACHE_NAME = 'easyremote-abc123'"))
   assert.ok(!rendered.includes('__EASYREMOTE_CACHE_VERSION__'))
   assert.throws(() => renderServiceWorker('const CACHE_NAME = "fixed"', 'abc123'))
+  assert.equal(isValidAssetPath('shell/app.js'), true)
+  assert.equal(isValidAssetPath('codex/threads.js'), true)
+  assert.equal(isValidAssetPath('../secret.js'), false)
+  assert.equal(isValidAssetPath('shell//app.js'), false)
 })
 
 test('gateway serves sw.js with no-cache and the injected web asset version', async (t) => {

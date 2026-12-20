@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { Bridge, detectShell } from '../src/adapters/codex/bridge.js'
+import { Bridge, detectShell } from '../src/harnesses/codex/bridge.js'
 
 class FakeAppServer extends EventEmitter {
   constructor() {

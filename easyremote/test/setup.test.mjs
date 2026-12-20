@@ -8,10 +8,10 @@ import {
   publicConfig,
   provisionSetup,
   saveSetup,
-} from '../src/adapters/codex/setup.js'
-import { configPath } from '../src/adapters/codex/config.js'
-import { createService } from '../src/adapters/codex/service.js'
-import { silentLogger } from '../src/core/log.js'
+} from '../src/runtime/setup.js'
+import { configPath } from '../src/runtime/config.js'
+import { createService } from '../src/runtime/service.js'
+import { silentLogger } from '../src/runtime/log.js'
 
 class MemoryCredentials {
   constructor() {
@@ -136,8 +136,8 @@ test('saveSetup rejects invalid allowedIdentities as a 400', async () => {
       home,
       current: {
         port: 4780,
-        codexPath: '',
         cloudflaredPath: '',
+        harness: { name: 'codex', binaryPath: '' },
         remote: baseRemote,
       },
       credentials: new MemoryCredentials(),
@@ -165,11 +165,26 @@ test('saveSetup rejects an invalid API token as 400 before writing credentials o
   await assert.rejects(readFile(configPath(home), 'utf8'))
 })
 
+test('saveSetup rejects unregistered harness names as 400 before writing config', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'easyremote-setup-harness-'))
+  const credentials = new MemoryCredentials()
+  await assert.rejects(
+    saveSetup({
+      home,
+      current: publicConfig({ remote: { enabled: false } }),
+      credentials,
+      body: { harness: { name: 'unknown-agent', binaryPath: '/usr/local/bin/unknown' } },
+    }),
+    (error) => error.statusCode === 400 && /不支持的 harness/.test(error.message),
+  )
+  await assert.rejects(readFile(configPath(home), 'utf8'))
+})
+
 test('saveSetup rejects relative paths as 400 before writing credentials or config', async () => {
-  for (const [field, value] of [
-    ['codexPath', 'relative/codex'],
-    ['cloudflaredPath', './cloudflared'],
-    ['codexPath', '../codex'],
+  for (const body of [
+    { harness: { binaryPath: 'relative/codex' }, apiToken: 'api-valid-token', tunnelToken: 'tunnel-secret' },
+    { cloudflaredPath: './cloudflared', apiToken: 'api-valid-token', tunnelToken: 'tunnel-secret' },
+    { harness: { binaryPath: '../codex' }, apiToken: 'api-valid-token', tunnelToken: 'tunnel-secret' },
   ]) {
     const home = await mkdtemp(join(tmpdir(), 'easyremote-setup-path-'))
     const credentials = new MemoryCredentials()
@@ -178,7 +193,7 @@ test('saveSetup rejects relative paths as 400 before writing credentials or conf
         home,
         current: publicConfig({ remote: { enabled: false } }),
         credentials,
-        body: { [field]: value, apiToken: 'api-valid-token', tunnelToken: 'tunnel-secret' },
+        body,
       }),
       (error) => error.statusCode === 400 && /绝对路径/.test(error.message),
     )
@@ -192,10 +207,10 @@ test('saveSetup rejects relative paths as 400 before writing credentials or conf
     home,
     current: publicConfig({ remote: { enabled: false } }),
     credentials,
-    body: { codexPath: '~/bin/codex', cloudflaredPath: '/usr/local/bin/cloudflared' },
+    body: { harness: { binaryPath: '~/bin/codex' }, cloudflaredPath: '/usr/local/bin/cloudflared' },
   })
-  assert.equal(saved.config.codexPath.startsWith('~'), false)
-  assert.equal(saved.config.codexPath.endsWith('/bin/codex'), true)
+  assert.equal(saved.config.harness.binaryPath.startsWith('~'), false)
+  assert.equal(saved.config.harness.binaryPath.endsWith('/bin/codex'), true)
   assert.equal(saved.config.cloudflaredPath, '/usr/local/bin/cloudflared')
 })
 

@@ -1,5 +1,5 @@
 /**
- * Easy Remote CLI (CodeX adapter): start (foreground or daemon), stop, status, doctor, version.
+ * Easy Remote CLI: start (foreground or daemon), stop, status, doctor, version.
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -7,30 +7,37 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { errorMessage } from '../core/errors.js'
+import { getHarnessDescriptor, listHarnesses } from '../harnesses/registry.js'
+import { resolveCloudflaredExecutable } from './cloudflared.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
+  DEFAULT_HARNESS,
+  DEFAULT_PORT,
   TUNNEL_TOKEN_REF,
   configPath,
+  normalizeAppConfig,
+  normalizeHarnessName,
   normalizeRemoteConfig,
   resolveHome,
-} from './adapters/codex/config.js'
-import { createCredentialStore } from './adapters/codex/credentials.js'
-import { errorMessage } from './core/errors.js'
-import { resolveExecutable, resolveCloudflaredExecutable } from './core/cloudflared.js'
-import { createLogger } from './core/log.js'
-import { createService, readVersion } from './adapters/codex/service.js'
+} from './config.js'
+import { createCredentialStore } from './credentials.js'
+import { createLogger } from './log.js'
+import { createService, readVersion } from './service.js'
 
 const runExecFile = promisify(execFile)
-const BIN_PATH = fileURLToPath(new URL('../bin/easyremote.js', import.meta.url))
+const BIN_PATH = fileURLToPath(new URL('../../bin/easyremote.js', import.meta.url))
 
-const HELP = `Easy Remote — 通过手机浏览器远程操作本机 Codex（CodeX 适配器）
+const HELP = `Easy Remote — 通过手机浏览器远程操作本机 Coding Agent Harness
 
 用法：
-  easyremote start [--port <端口>] [--daemon]   启动服务（默认前台）
-  easyremote stop                              停止后台服务
-  easyremote status                            查看运行状态
-  easyremote doctor                            检查环境与依赖
-  easyremote version                           输出版本
+  easyremote start [--port <端口>] [--harness <名称>] [--daemon]   启动服务（默认前台）
+  easyremote stop                                                 停止后台服务
+  easyremote status                                               查看运行状态
+  easyremote doctor                                               检查环境与依赖
+  easyremote version                                              输出版本
+
+当前支持 Harness：${listHarnesses().join(', ')}
 
 环境变量：
   EASYREMOTE_HOME   状态目录（默认 ~/.easyremote）
@@ -120,7 +127,7 @@ async function removeOwnPid(home) {
 }
 
 function parseStartArgs(args) {
-  const options = { port: undefined, daemon: false }
+  const options = { port: undefined, harness: undefined, daemon: false }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
     if (arg === '--daemon') options.daemon = true
@@ -131,6 +138,13 @@ function parseStartArgs(args) {
       index += 1
     } else if (arg.startsWith('--port=')) {
       options.port = Number(arg.slice('--port='.length))
+    } else if (arg === '--harness') {
+      const next = args[index + 1]
+      if (next === undefined) throw new Error('--harness 需要参数')
+      options.harness = normalizeHarnessName(next)
+      index += 1
+    } else if (arg.startsWith('--harness=')) {
+      options.harness = normalizeHarnessName(arg.slice('--harness='.length))
     } else {
       throw new Error(`未知参数：${arg}`)
     }
@@ -141,7 +155,7 @@ function parseStartArgs(args) {
   return options
 }
 
-async function startForeground({ port }) {
+async function startForeground({ port, harness }) {
   const home = resolveHome()
   const envLogFile = typeof process.env.EASYREMOTE_LOG_FILE === 'string' ? process.env.EASYREMOTE_LOG_FILE.trim() : ''
   const logger = envLogFile === '' ? createLogger() : createLogger({ file: envLogFile })
@@ -161,7 +175,7 @@ async function startForeground({ port }) {
   let effectivePort
   let address
   try {
-    service = await createService({ home, logger })
+    service = await createService({ home, logger, harnessName: harness })
     effectivePort = port ?? service.config.port
     address = await service.start({ port: effectivePort })
     await writePid(home, effectivePort)
@@ -170,7 +184,7 @@ async function startForeground({ port }) {
     await removeOwnPid(home).catch(() => undefined)
     throw error
   }
-  console.log(`Easy Remote v${service.version} 已启动：${address}`)
+  console.log(`Easy Remote v${service.version} (${service.harness.id}) 已启动：${address}`)
   console.log(`状态目录：${home}`)
   if (service.config.remote.enabled) {
     console.log(`远程访问：https://${service.config.remote.publicHostname}`)
@@ -195,7 +209,7 @@ async function startForeground({ port }) {
   await new Promise(() => {})
 }
 
-async function startDaemon({ port }) {
+async function startDaemon({ port, harness }) {
   const home = resolveHome()
   const existingPid = await readPid(home)
   if (existingPid !== undefined && isAlive(existingPid)) {
@@ -207,7 +221,13 @@ async function startDaemon({ port }) {
   }
   await mkdir(join(home, 'logs'), { recursive: true, mode: 0o700 })
   const logFile = logPath(home)
-  const child = spawn(process.execPath, [BIN_PATH, 'start', ...(port === undefined ? [] : ['--port', String(port)])], {
+  const args = [
+    BIN_PATH,
+    'start',
+    ...(port === undefined ? [] : ['--port', String(port)]),
+    ...(harness === undefined ? [] : ['--harness', harness]),
+  ]
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: 'ignore',
     env: { ...process.env, EASYREMOTE_LOG_FILE: logFile },
@@ -257,9 +277,9 @@ async function servicePort(home) {
   try {
     const text = await readFile(configPath(home), 'utf8')
     const config = JSON.parse(text)
-    return typeof config.port === 'number' ? config.port : 4780
+    return typeof config.port === 'number' ? config.port : DEFAULT_PORT
   } catch {
-    return 4780
+    return DEFAULT_PORT
   }
 }
 
@@ -305,9 +325,9 @@ async function showStatus() {
   const state = await probeState(port)
   if (state?.ok) {
     const remote = state.config?.remote ?? {}
+    console.log(`Harness：${state.harness?.id ?? '?'}（${formatHarness(state.harnessStatus)}）`)
     console.log(`远程访问：${remote.enabled ? `已启用 https://${remote.publicHostname}` : '未启用'}`)
     console.log(`Tunnel：${formatTunnel(state.tunnel)}`)
-    console.log(`Bridge：${formatBridge(state.bridge)}`)
   }
 }
 
@@ -317,9 +337,9 @@ function formatTunnel(tunnel = {}) {
   return parts.join('，')
 }
 
-function formatBridge(bridge = {}) {
-  const parts = [`state=${bridge.state ?? '?'}`, `ready=${bridge.ready === true ? 'true' : 'false'}`]
-  if (typeof bridge.lastError === 'string' && bridge.lastError !== '') parts.push(`lastError=${bridge.lastError}`)
+function formatHarness(status = {}) {
+  const parts = [`state=${status.state ?? '?'}`, `ready=${status.ready === true ? 'true' : 'false'}`]
+  if (typeof status.lastError === 'string' && status.lastError !== '') parts.push(`lastError=${status.lastError}`)
   return parts.join('，')
 }
 
@@ -360,19 +380,17 @@ async function doctor() {
   }
 
   try {
-    const binary = await resolveExecutable('codex', config?.codexPath ?? '', [
-      process.env.HOME ? join(process.env.HOME, '.local', 'bin') : '',
-      process.env.HOME ? join(process.env.HOME, '.pi', 'agent', 'bin') : '',
-    ].filter(Boolean))
+    const descriptor = getHarnessDescriptor(config?.harness?.name ?? DEFAULT_HARNESS)
+    const binary = await descriptor.resolveBinary(config?.harness?.binaryPath ?? '', process.env)
     let version = ''
     try {
       version = await commandExists(binary)
     } catch (error) {
       version = `版本检查失败（${errorMessage(error).slice(0, 80)}）`
     }
-    report(true, 'Codex CLI', `${binary}（${version}）`)
+    report(true, descriptor.label, `${binary}（${version}）`)
   } catch (error) {
-    report(false, 'Codex CLI', errorMessage(error))
+    report(false, 'Harness', errorMessage(error))
   }
 
   try {
@@ -396,16 +414,16 @@ async function doctor() {
   const pid = await readPid(home)
   if (pid !== undefined && isAlive(pid)) {
     const runtime = await readRuntime(home)
-    const port = runtime?.port ?? config?.port ?? 4780
+    const port = runtime?.port ?? config?.port ?? DEFAULT_PORT
     const health = await probeHealth(port)
     report(health !== undefined, '本地服务', health === undefined ? `PID ${pid} 存活但端口 ${port} 无响应` : `http://127.0.0.1:${port}`)
     if (health !== undefined) {
       const state = await probeState(port)
       if (state?.ok) {
         console.log(`· Tunnel：${formatTunnel(state.tunnel)}`)
-        console.log(`· Bridge：${formatBridge(state.bridge)}`)
+        console.log(`· Harness：${formatHarness(state.harnessStatus)}`)
       } else {
-        console.log('· Tunnel / Bridge：无法读取 /api/state')
+        console.log('· Tunnel / Harness：无法读取 /api/state')
       }
     }
   } else {
@@ -414,20 +432,21 @@ async function doctor() {
   if (failures > 0) process.exitCode = 1
 }
 
-async function createServiceConfigSummary(home) {
-  let config = { port: 4780, codexPath: '', cloudflaredPath: '', remote: { enabled: false } }
+export async function createServiceConfigSummary(home) {
+  let raw = {}
   let exists = true
   try {
     const text = await readFile(configPath(home), 'utf8')
-    config = JSON.parse(text)
+    raw = JSON.parse(text)
   } catch (error) {
     if (error?.code === 'ENOENT') exists = false
     else throw new Error(`无法读取 ${configPath(home)}：${errorMessage(error)}`)
   }
+  const normalized = normalizeAppConfig(raw)
   let summary = exists ? configPath(home) : `${configPath(home)}（尚未创建，使用默认配置）`
-  if (config.remote?.enabled === true) {
+  if (normalized.remote.enabled) {
     try {
-      const remote = normalizeRemoteConfig(config.remote)
+      const remote = normalizeRemoteConfig(normalized.remote)
       summary += `；远程访问已启用 https://${remote.publicHostname}`
     } catch (error) {
       throw new Error(`远程访问配置无效：${errorMessage(error)}`)
@@ -435,10 +454,7 @@ async function createServiceConfigSummary(home) {
   } else {
     summary += '；远程访问未启用'
   }
-  config.port = typeof config.port === 'number' ? config.port : 4780
-  config.codexPath = typeof config.codexPath === 'string' ? config.codexPath : ''
-  config.cloudflaredPath = typeof config.cloudflaredPath === 'string' ? config.cloudflaredPath : ''
-  return config
+  return { ...normalized, summary }
 }
 
 export async function main(argv) {

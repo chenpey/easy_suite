@@ -1,4 +1,4 @@
-/* dsh-easy-remote 0.1.0 | MIT */
+/* dsh-easy-remote 0.2.0 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";
@@ -222,27 +222,22 @@ function normalizeConfig(raw) {
   };
 }
 
-// ../../core/cloudflare-api.js
+// ../../core/file-lock.js
 import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { promises as fs } from "node:fs";
 import { dirname, join as join3 } from "node:path";
-var DEFAULT_CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
-var DEFAULT_TIMEOUT_MS = 15e3;
-var PAGE_SIZE = 100;
-var MAX_PAGES = 20;
-var ACCESS_SESSION_DURATION = "720h";
-var INGRESS_LOCK_FILE = "cloudflare-ingress.lock";
-var INGRESS_LOCK_STALE_MS = 75e3;
-var INGRESS_LOCK_TIMEOUT_MS = 1e4;
-var INGRESS_LOCK_POLL_MS = 50;
-var memoryIngressQueue = Promise.resolve();
+var DEFAULT_LOCK_FILE = "cloudflare-ingress.lock";
+var DEFAULT_STALE_MS = 75e3;
+var DEFAULT_TIMEOUT_MS = 1e4;
+var DEFAULT_POLL_MS = 50;
+var memoryQueue = Promise.resolve();
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 function withMemoryLock(task) {
-  const run = memoryIngressQueue.then(task, task);
-  memoryIngressQueue = run.then(() => void 0, () => void 0);
+  const run = memoryQueue.then(task, task);
+  memoryQueue = run.then(() => void 0, () => void 0);
   return run;
 }
 async function readLockSnapshot(lockPath) {
@@ -268,8 +263,8 @@ function lockCreatedAt(raw, mtimeMs) {
   }
   return mtimeMs;
 }
-function isLockStale(raw, mtimeMs) {
-  return Date.now() - lockCreatedAt(raw, mtimeMs) > INGRESS_LOCK_STALE_MS;
+function isLockStale(raw, mtimeMs, staleMs) {
+  return Date.now() - lockCreatedAt(raw, mtimeMs) > staleMs;
 }
 async function restoreClaimedLock(claimPath, lockPath) {
   try {
@@ -283,10 +278,10 @@ async function restoreClaimedLock(claimPath, lockPath) {
     }
   }
 }
-async function stealStaleLock(lockPath) {
+async function stealStaleLock(lockPath, staleMs) {
   const snapshot = await readLockSnapshot(lockPath);
   if (snapshot === void 0) return false;
-  if (!isLockStale(snapshot.raw, snapshot.mtimeMs)) return false;
+  if (!isLockStale(snapshot.raw, snapshot.mtimeMs, staleMs)) return false;
   const claimPath = `${lockPath}.${randomBytes(8).toString("hex")}.stale`;
   try {
     try {
@@ -297,7 +292,7 @@ async function stealStaleLock(lockPath) {
     }
     const claimed = await readLockSnapshot(claimPath);
     if (claimed === void 0) return false;
-    if (claimed.raw !== snapshot.raw || !isLockStale(claimed.raw, claimed.mtimeMs)) {
+    if (claimed.raw !== snapshot.raw || !isLockStale(claimed.raw, claimed.mtimeMs, staleMs)) {
       await restoreClaimedLock(claimPath, lockPath);
       return false;
     }
@@ -309,10 +304,10 @@ async function stealStaleLock(lockPath) {
     }
   }
 }
-async function acquireFileLock(lockPath) {
+async function acquireFileLock(lockPath, { staleMs, timeoutMs, pollMs, onTimeout }) {
   await fs.mkdir(dirname(lockPath), { recursive: true, mode: 448 });
   const token = randomBytes(12).toString("hex");
-  const deadline = Date.now() + INGRESS_LOCK_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   for (; ; ) {
     try {
       const handle = await fs.open(lockPath, "wx", 384);
@@ -325,11 +320,11 @@ async function acquireFileLock(lockPath) {
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
     }
-    await stealStaleLock(lockPath);
+    await stealStaleLock(lockPath, staleMs);
     if (Date.now() >= deadline) {
-      throw new CloudflareApiError("\u7B49\u5F85 Cloudflare ingress \u9501\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", { code: "lock-timeout" });
+      throw onTimeout();
     }
-    await sleep(INGRESS_LOCK_POLL_MS);
+    await sleep(pollMs);
   }
 }
 async function releaseFileLock(lockPath, token) {
@@ -366,16 +361,34 @@ async function releaseFileLock(lockPath, token) {
     }
   }
 }
-async function withIngressLock(lockDir, task) {
+async function withFileLock(lockDir, task, {
+  lockFile = DEFAULT_LOCK_FILE,
+  staleMs = DEFAULT_STALE_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  pollMs = DEFAULT_POLL_MS,
+  onTimeout = () => new Error("\u7B49\u5F85\u6587\u4EF6\u9501\u8D85\u65F6")
+} = {}) {
   const directory = typeof lockDir === "string" ? lockDir.trim() : "";
   if (directory === "") return withMemoryLock(task);
-  const lockPath = join3(directory, INGRESS_LOCK_FILE);
-  const token = await acquireFileLock(lockPath);
+  const lockPath = join3(directory, lockFile);
+  const token = await acquireFileLock(lockPath, { staleMs, timeoutMs, pollMs, onTimeout });
   try {
     return await task();
   } finally {
     await releaseFileLock(lockPath, token);
   }
+}
+
+// ../../core/cloudflare-api.js
+var DEFAULT_CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
+var DEFAULT_TIMEOUT_MS2 = 15e3;
+var PAGE_SIZE = 100;
+var MAX_PAGES = 20;
+var ACCESS_SESSION_DURATION = "720h";
+function withIngressLock(lockDir, task) {
+  return withFileLock(lockDir, task, {
+    onTimeout: () => new CloudflareApiError("\u7B49\u5F85 Cloudflare ingress \u9501\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", { code: "lock-timeout" })
+  });
 }
 var PutFailure = class extends Error {
   constructor(cause) {
@@ -486,7 +499,7 @@ function createCloudflareClient({
   token,
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS2,
   signal,
   displayName = "Easy Remote"
 }) {
@@ -907,7 +920,7 @@ async function provisionCloudflare({
   identities = [],
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS2,
   displayName = "Easy Remote",
   lockDir
 }) {
@@ -986,7 +999,7 @@ async function cleanupCloudflare({
   hostname,
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_CLOUDFLARE_API_BASE,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS2,
   lockDir,
   signal
 }) {

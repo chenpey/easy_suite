@@ -7,7 +7,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 
-export const SESSION_COOKIE = '__Host-easycodex_session'
+export const SESSION_COOKIE = '__Host-easyremote_session'
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 const SECRET_PATTERN = /^[0-9a-f]{64}$/i

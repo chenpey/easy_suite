@@ -5,8 +5,8 @@
  * state transitions and exit facts, never request headers or tunnel tokens.
  */
 import { promises as fs } from 'node:fs'
-import { errorMessage } from './errors.js'
-import { buildChildEnv } from '../../../core/cloudflared.js'
+import { errorMessage } from '../../../core/errors.js'
+import { buildChildEnv } from '../../../core/cloudflared-env.js'
 
 export { buildChildEnv }
 

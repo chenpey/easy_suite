@@ -13,7 +13,7 @@ import {
   onAuthExpired,
   postJson,
 } from '../web/api.js'
-import { renderServiceWorker } from '../src/adapters/codex/gateway.js'
+import { renderServiceWorker } from '../src/runtime/gateway.js'
 
 test('auth expiry detection covers edge redirects, 401/403 and HTML login pages', () => {
   assert.equal(isAuthExpiredResponse({ status: 0, type: 'opaqueredirect', headers: new Headers() }), true)
@@ -379,10 +379,10 @@ test('Service Worker only caches same-origin non-redirect matching-type response
   assert.equal(harness.cacheName, 'easyremote-testversion')
 
   harness.setNetwork(async () => makeResponse('app', 'text/javascript; charset=utf-8'))
-  const app = await dispatchFetch(harness, { url: '/assets/app.js' })
+  const app = await dispatchFetch(harness, { url: '/assets/shell/app.js' })
   assert.equal(app.body, 'app')
   assert.equal(harness.putCount(), 1)
-  assert.equal(harness.storeFor(harness.cacheName).has('https://app.example/assets/app.js'), true)
+  assert.equal(harness.storeFor(harness.cacheName).has('https://app.example/assets/shell/app.js'), true)
 
   harness.setNetwork(async () => makeResponse('login', 'text/html; charset=utf-8'))
   const wrongType = await dispatchFetch(harness, { url: '/assets/style.css' })
@@ -391,7 +391,7 @@ test('Service Worker only caches same-origin non-redirect matching-type response
   assert.equal(harness.storeFor(harness.cacheName).has('https://app.example/assets/style.css'), false)
 
   harness.setNetwork(async () => makeResponse('redirected', 'text/javascript', { redirected: true }))
-  const redirected = await dispatchFetch(harness, { url: '/assets/views.js' })
+  const redirected = await dispatchFetch(harness, { url: '/assets/shell/settings.js' })
   assert.equal(redirected.body, 'redirected')
   assert.equal(harness.putCount(), 1)
 
@@ -416,7 +416,7 @@ test('Service Worker keeps offline fallbacks for navigation and cached assets', 
   const harness = createServiceWorkerHarness(source)
   const store = harness.storeFor(harness.cacheName)
   store.set('https://app.example/offline.html', makeResponse('offline-page', 'text/html; charset=utf-8'))
-  store.set('https://app.example/assets/app.js', makeResponse('cached-app', 'text/javascript'))
+  store.set('https://app.example/assets/shell/app.js', makeResponse('cached-app', 'text/javascript'))
 
   harness.setNetwork(async () => {
     throw new Error('network down')
@@ -424,7 +424,7 @@ test('Service Worker keeps offline fallbacks for navigation and cached assets', 
   const navigation = await dispatchFetch(harness, { url: '/', mode: 'navigate' })
   assert.equal(navigation.body, 'offline-page')
 
-  const cachedAsset = await dispatchFetch(harness, { url: '/assets/app.js' })
+  const cachedAsset = await dispatchFetch(harness, { url: '/assets/shell/app.js' })
   assert.equal(cachedAsset.body, 'cached-app')
 
   const missing = await dispatchFetch(harness, { url: '/assets/missing.js' })
@@ -436,7 +436,7 @@ test('Service Worker install refuses to cache an HTML login page as an asset', a
   const harness = createServiceWorkerHarness(source)
   harness.setNetwork(async (request) => {
     const pathname = new URL(request.url).pathname
-    if (pathname === '/assets/app.js') return makeResponse('<!DOCTYPE html><html></html>', 'text/html; charset=utf-8')
+    if (pathname === '/assets/shell/app.js') return makeResponse('<!DOCTYPE html><html></html>', 'text/html; charset=utf-8')
     return makeResponse('asset', 'text/html; charset=utf-8')
   })
   let installPromise
@@ -446,5 +446,5 @@ test('Service Worker install refuses to cache an HTML login page as an asset', a
     },
   })
   await assert.rejects(installPromise, /资源无法缓存/)
-  assert.equal(harness.storeFor(harness.cacheName).has('https://app.example/assets/app.js'), false)
+  assert.equal(harness.storeFor(harness.cacheName).has('https://app.example/assets/shell/app.js'), false)
 })

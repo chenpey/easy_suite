@@ -22,7 +22,7 @@ github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh
 
 ## 共享 Tunnel
 
-- DSH 适配器与 CodeX 适配器共用名为 `easyremote` 的 Tunnel；每个公网主机名仍各自拥有 Access 应用、Allow 策略与 DNS CNAME，并分别维护 Tunnel 中自己的 ingress 规则。
+- DSH 适配器与独立网关（如内置 `codex` Harness）共用名为 `easyremote` 的 Tunnel；每个公网主机名仍各自拥有 Access 应用、Allow 策略与 DNS CNAME，并分别维护 Tunnel 中自己的 ingress 规则。
 - 共享 Tunnel 的适配器需使用同一个 Cloudflare 账号，并在同一台本机运行；各自启动的 `cloudflared` 会从 Cloudflare 拉取包含所有主机名规则的同一份 ingress 配置。
 
 ## 开发
