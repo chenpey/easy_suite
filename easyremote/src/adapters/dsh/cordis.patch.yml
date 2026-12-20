@@ -1,0 +1,5 @@
+- insert:
+    - id: easy-remote
+      name: dsh-easy-remote
+    - id: easy-remote-admin
+      name: dsh-easy-remote/admin

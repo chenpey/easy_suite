@@ -1,0 +1,46 @@
+{
+  "name": "easyremote",
+  "version": "0.1.0",
+  "description": "Mobile-first remote access for local coding agents, with CodeX and DSH adapters over a shared Cloudflare Tunnel + Access core.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "easyremote": "./bin/easyremote.js"
+  },
+  "scripts": {
+    "start": "node ./bin/easyremote.js start",
+    "test": "node --test test/*.test.mjs",
+    "test:dsh": "npm --prefix src/adapters/dsh test",
+    "build:dsh": "npm --prefix src/adapters/dsh run build",
+    "doctor": "node ./bin/easyremote.js doctor"
+  },
+  "files": [
+    "bin",
+    "src/cli.js",
+    "src/core",
+    "src/adapters/codex",
+    "web",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenpey/easy_suite.git",
+    "directory": "easyremote"
+  },
+  "homepage": "https://github.com/chenpey/easy_suite/tree/main/easyremote#readme",
+  "keywords": [
+    "codex",
+    "dsh",
+    "dsh-plugin",
+    "easy-remote",
+    "remote-access",
+    "cloudflare",
+    "cloudflare-access",
+    "cloudflare-tunnel",
+    "pwa"
+  ]
+}

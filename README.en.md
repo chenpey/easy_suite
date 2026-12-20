@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, and the EasyDSH remote access plugin for the DSH Web UI. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, the EasyDSH remote access plugin for the DSH Web UI, and Easy Remote, a shared remote-access core with CodeX and DSH adapters. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -15,6 +15,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
 | [EasyDSH](easydsh/) | `0.6.1` |
+| [Easy Remote](easyremote/) | `0.1.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -79,6 +80,17 @@ A plugin for DSH (DeepSeek Harness) that publishes the local DSH Web UI on a sta
 
 See [EasyDSH README](easydsh/README.md) for details.
 
+### [Easy Remote](easyremote/)
+
+A shared Cloudflare Tunnel + Access remote-access core with CodeX and DSH adapters.
+
+- **Scope**: The CodeX adapter is intended for non-official OpenAI subscription setups (custom model providers, OpenAI API-compatible third-party services, or self-hosted gateways). If you use an official OpenAI subscription directly, use OpenAI's official Remote (mobile client) instead.
+- **Core features**: the CodeX adapter provides parallel sessions with live SSE streams, approvals and tool input, thread fork/compact/revert/review, attachments, PTY terminal, file browser/editor, model and config management, account login, and reconnect after refresh; the DSH adapter provides one-click Cloudflare setup, Access JWT verification issuing an owner session, and managed local `cloudflared`. Both adapters share one `easyremote` Tunnel, while Access applications and DNS records remain per public hostname.
+- **Stack**: JavaScript (Node.js ≥ 22.19), Codex app-server JSON-RPC, DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access.
+- **Run**: for the CodeX adapter execute `node ./bin/easyremote.js start`, open `http://127.0.0.1:4780`, and finish one-click setup; for the DSH adapter paste `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` in DSH Plugins. Run `npm test` at the project root, and `npm test` inside `src/adapters/dsh` for the DSH adapter tests.
+
+See [Easy Remote README](easyremote/README.md) for details.
+
 ## Requirements
 
 Run project commands inside each project directory:
@@ -88,6 +100,7 @@ Run project commands inside each project directory:
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
 - **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
 - **EasyDSH**: Node.js 22.19+, pnpm, and DSH 0.3.x; public access additionally requires `cloudflared` on the local machine
+- **Easy Remote**: Node.js 22.19+; the CodeX adapter requires Codex CLI, the DSH adapter requires DSH 0.3.x, and public access additionally requires `cloudflared` on the local machine
 
 ## Version Management
 

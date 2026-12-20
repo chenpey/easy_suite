@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架、Google Drive 单向备份工具以及 DSH Web UI 的 EasyDSH 远程访问插件。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架、Google Drive 单向备份工具、DSH Web UI 的 EasyDSH 远程访问插件，以及共享同一远程内核、适配 CodeX 与 DSH 的 Easy Remote。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -15,6 +15,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
 | [EasyDSH](easydsh/) | `0.6.1` |
+| [Easy Remote](easyremote/) | `0.1.0` |
 <!-- versions:end -->
 
 ## 项目目录
@@ -79,6 +80,17 @@ DSH（DeepSeek Harness）插件，通过 Cloudflare Tunnel + Cloudflare Access �
 
 详细说明见 [EasyDSH README](easydsh/README.md)。
 
+### [Easy Remote](easyremote/)
+
+共享 Cloudflare Tunnel + Access 内核的通用远程访问项目，目前提供 CodeX 与 DSH 两个适配器。
+
+- **适用边界**：CodeX 适配器面向非 OpenAI 官方订阅的场景（自定义模型提供商、兼容 OpenAI API 的第三方服务或自建网关）；直接使用 OpenAI 官方订阅时应使用官方的 Remote（手机客户端）。
+- **核心能力**：CodeX 适配器支持多会话并行与 SSE 实时流、审批与工具输入、会话分叉/压缩/回滚/审查、附件、PTY 终端、文件浏览编辑、模型与配置管理、账号登录及断线恢复；DSH 适配器一键配置 Cloudflare、校验 Access JWT 并签发 owner 会话、托管本机 `cloudflared`。两个适配器共用一个 `easyremote` Tunnel，Access 应用与 DNS 记录按公网主机名各自一条。
+- **技术栈**：JavaScript（Node.js ≥ 22.19）、Codex app-server JSON-RPC、DSH 0.3.x 插件、Cloudflare Tunnel、Cloudflare Access。
+- **安装与运行**：CodeX 入口执行 `node ./bin/easyremote.js start`，本机打开 `http://127.0.0.1:4780` 完成一键配置；DSH 入口在 DSH 插件页粘贴 `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` 安装。根测试执行 `npm test`，DSH 适配器在 `src/adapters/dsh` 下执行 `npm test`。
+
+详细说明见 [Easy Remote README](easyremote/README.md)。
+
 ## 运行环境
 
 各项目命令在对应项目目录内执行：
@@ -88,6 +100,7 @@ DSH（DeepSeek Harness）插件，通过 Cloudflare Tunnel + Cloudflare Access �
 - **EasyTest**：Python 3.12 / 3.13，推荐使用 `uv`
 - **EasyGSync**：支持直接下载预编译单文件运行，源码构建需要 Go 1.26+
 - **EasyDSH**：Node.js 22.19+、pnpm 与 DSH 0.3.x；公网访问另需本机安装 `cloudflared`
+- **Easy Remote**：Node.js 22.19+；CodeX 适配器需要 Codex CLI，DSH 适配器需要 DSH 0.3.x；公网访问另需本机安装 `cloudflared`
 
 ## 版本管理
 
