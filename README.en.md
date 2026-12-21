@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, one-way Google Drive backups, the EasyDSH remote access plugin for the DSH Web UI, and Easy Remote, a shared remote-access core with CodeX and DSH adapters. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -14,8 +14,6 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
-| [EasyDSH](easydsh/) | `0.6.1` |
-| [Easy Remote](easyremote/) | `0.3.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -70,27 +68,6 @@ A cross-platform (macOS / Linux / Windows) single-binary, one-way read-only Goog
 
 See [EasyGSync README](easygsync/README.md) for details.
 
-### [EasyDSH](easydsh/)
-
-A plugin for DSH (DeepSeek Harness) that publishes the local DSH Web UI on a stable public hostname through Cloudflare Tunnel + Cloudflare Access.
-
-- **Key Capabilities**: One-click Cloudflare setup from the settings page (Access application and Allow policy, Tunnel and ingress, DNS CNAME), Access JWT verification inside the DSH process issuing an `owner` session, managed local `cloudflared`, credentials kept in DSH Credentials instead of plaintext config, and a read-only settings page when accessed publicly.
-- **Tech Stack**: JavaScript (Node.js ≥ 22.19), DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access, esbuild.
-- **Install & Run**: Open DSH **Plugins → Add plugin**, paste `github:chenpey/easy_suite#main&path:/easydsh`, and install it (uninstall the old version before reinstalling); for local development run `pnpm install && pnpm build && pnpm test`.
-
-See [EasyDSH README](easydsh/README.md) for details.
-
-### [Easy Remote](easyremote/)
-
-A shared Cloudflare Tunnel + Access remote-access core with a CodeX standalone gateway and plugin marketplace, a DSH plugin adapter, launchd / systemd always-on services, and single-file binary releases.
-
-- **Scope**: The CodeX adapter is intended for non-official OpenAI subscription setups (custom model providers, OpenAI API-compatible third-party services, or self-hosted gateways). If you use an official OpenAI subscription directly, use OpenAI's official Remote (mobile client) instead.
-- **Core features**: the CodeX adapter provides parallel sessions with live SSE streams, approvals and tool input, thread fork/compact/revert/review, attachments, PTY terminal, file browser/editor, model and config management, account login, and reconnect after refresh; the DSH adapter provides one-click Cloudflare setup, Access JWT verification issuing an owner session, and managed local `cloudflared`. The Codex plugin marketplace entry needs no local Node.js: it downloads and verifies a single-file binary, registers an always-on launchd / systemd service, and sends approval, completion, and desktop-task webhook notifications. Both adapters share a single `easyremote` Tunnel and one `cloudflared` process, while Access applications and DNS records remain per public hostname.
-- **Stack**: JavaScript (Node.js ≥ 22.19), Codex app-server JSON-RPC, DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access.
-- **Run**: for the CodeX adapter add `chenpey/easy_suite` (sparse path `easyremote/src/adapters/codex`) in the Codex Desktop plugin marketplace, or run `node ./bin/easyremote.js start` / `easyremote service install` and finish one-click setup at `http://127.0.0.1:4780`; for the DSH adapter paste `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` in DSH Plugins. `npm run build:binary` builds the four-platform single-file binaries (Bun first, Node SEA fallback). Run `npm test` at the project root, and `npm test` inside `src/adapters/dsh` for the DSH adapter tests.
-
-See [Easy Remote README](easyremote/README.md) for details.
-
 ## Requirements
 
 Run project commands inside each project directory:
@@ -99,8 +76,6 @@ Run project commands inside each project directory:
 - **EasyMac**: macOS 13+ (unzip the release package, run the one-time authorization command from `首次使用.txt` in Terminal, then double-click `EasyMac.app` directly)
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
 - **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
-- **EasyDSH**: Node.js 22.19+, pnpm, and DSH 0.3.x; public access additionally requires `cloudflared` on the local machine
-- **Easy Remote**: Node.js 22.19+; the CodeX adapter requires Codex CLI, the DSH adapter requires DSH 0.3.x, and public access additionally requires `cloudflared` on the local machine
 
 ## Version Management
 

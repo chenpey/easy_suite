@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Easy Remote 远程访问",
-    "description": "通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI；获准的 Access 身份拥有完整 owner 权限。安装：Plugins → 添加插件，粘贴 github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh 安装；出现安装脚本提示时确认来源后允许。安装后在插件详情页的「包含的组件」中点击 Easy Remote 远程访问 > 进入配置页，填公网主机名和 API Token，一键创建 Access 应用、Tunnel 与 DNS 并启用。",
-    "detail": "README.md"
-  }
-}
