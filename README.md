@@ -15,7 +15,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
 | [EasyDSH](easydsh/) | `0.6.1` |
-| [Easy Remote](easyremote/) | `0.2.0` |
+| [Easy Remote](easyremote/) | `0.3.0` |
 <!-- versions:end -->
 
 ## 项目目录
@@ -82,12 +82,12 @@ DSH（DeepSeek Harness）插件，通过 Cloudflare Tunnel + Cloudflare Access �
 
 ### [Easy Remote](easyremote/)
 
-共享 Cloudflare Tunnel + Access 内核的通用远程访问项目，目前提供 CodeX 与 DSH 两个适配器。
+共享 Cloudflare Tunnel + Access 内核的通用远程访问项目，提供 CodeX 独立网关与插件市场、DSH 插件两个适配器，以及支持 launchd / systemd 的开机常驻服务与单文件二进制发布。
 
 - **适用边界**：CodeX 适配器面向非 OpenAI 官方订阅的场景（自定义模型提供商、兼容 OpenAI API 的第三方服务或自建网关）；直接使用 OpenAI 官方订阅时应使用官方的 Remote（手机客户端）。
-- **核心能力**：CodeX 适配器支持多会话并行与 SSE 实时流、审批与工具输入、会话分叉/压缩/回滚/审查、附件、PTY 终端、文件浏览编辑、模型与配置管理、账号登录及断线恢复；DSH 适配器一键配置 Cloudflare、校验 Access JWT 并签发 owner 会话、托管本机 `cloudflared`。两个适配器共用一个 `easyremote` Tunnel，Access 应用与 DNS 记录按公网主机名各自一条。
+- **核心能力**：CodeX 适配器支持多会话并行与 SSE 实时流、审批与工具输入、会话分叉/压缩/回滚/审查、附件、PTY 终端、文件浏览编辑、模型与配置管理、账号登录及断线恢复；DSH 适配器一键配置 Cloudflare、校验 Access JWT 并签发 owner 会话、托管本机 `cloudflared`。Codex 插件市场入口免装 Node.js，自动拉取并校验单文件二进制、注册开机自启常驻服务，并支持审批/完成/桌面任务 Webhook 通知。两个适配器共用一个 `easyremote` Tunnel 与唯一 `cloudflared` 进程，Access 应用与 DNS 记录按公网主机名各自一条。
 - **技术栈**：JavaScript（Node.js ≥ 22.19）、Codex app-server JSON-RPC、DSH 0.3.x 插件、Cloudflare Tunnel、Cloudflare Access。
-- **安装与运行**：CodeX 入口执行 `node ./bin/easyremote.js start`，本机打开 `http://127.0.0.1:4780` 完成一键配置；DSH 入口在 DSH 插件页粘贴 `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` 安装。根测试执行 `npm test`，DSH 适配器在 `src/adapters/dsh` 下执行 `npm test`。
+- **安装与运行**：CodeX 入口在 Codex Desktop 插件市场添加 `chenpey/easy_suite`（稀疏路径 `easyremote/src/adapters/codex`），或执行 `node ./bin/easyremote.js start` / `easyremote service install`，本机打开 `http://127.0.0.1:4780` 完成一键配置；DSH 入口在 DSH 插件页粘贴 `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` 安装。`npm run build:binary` 构建四平台单文件二进制（优先 Bun，回退 Node SEA）。根测试执行 `npm test`，DSH 适配器在 `src/adapters/dsh` 下执行 `npm test`。
 
 详细说明见 [Easy Remote README](easyremote/README.md)。
 

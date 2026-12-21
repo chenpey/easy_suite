@@ -1,4 +1,4 @@
-/* dsh-easy-remote 0.2.0 | MIT */
+/* dsh-easy-remote 0.3.0 | MIT */
 
 // src/admin.js
 import { randomUUID } from "node:crypto";

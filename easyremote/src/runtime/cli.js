@@ -9,6 +9,13 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { errorMessage } from '../core/errors.js'
 import { getHarnessDescriptor, listHarnesses } from '../harnesses/registry.js'
+import {
+  buildStartProgramArguments,
+  getAutostartServiceStatus,
+  installAutostartService,
+  stopAutostartService,
+  uninstallAutostartService,
+} from './autostart.js'
 import { resolveCloudflaredExecutable } from './cloudflared.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
@@ -26,7 +33,9 @@ import { createLogger } from './log.js'
 import { createService, readVersion } from './service.js'
 
 const runExecFile = promisify(execFile)
-const BIN_PATH = fileURLToPath(new URL('../../bin/easyremote.js', import.meta.url))
+const BIN_PATH = globalThis.__EASYREMOTE_STANDALONE__ === true || typeof import.meta?.url !== 'string'
+  ? ''
+  : fileURLToPath(new URL('../../bin/easyremote.js', import.meta.url))
 
 const HELP = `Easy Remote — 通过手机浏览器远程操作本机 Coding Agent Harness
 
@@ -34,6 +43,7 @@ const HELP = `Easy Remote — 通过手机浏览器远程操作本机 Coding Age
   easyremote start [--port <端口>] [--harness <名称>] [--daemon]   启动服务（默认前台）
   easyremote stop                                                 停止后台服务
   easyremote status                                               查看运行状态
+  easyremote service <install|uninstall|status>                   管理开机自启常驻服务（launchd / systemd）
   easyremote doctor                                               检查环境与依赖
   easyremote version                                              输出版本
 
@@ -222,7 +232,7 @@ async function startDaemon({ port, harness }) {
   await mkdir(join(home, 'logs'), { recursive: true, mode: 0o700 })
   const logFile = logPath(home)
   const args = [
-    BIN_PATH,
+    ...(globalThis.__EASYREMOTE_STANDALONE__ === true ? [] : [BIN_PATH]),
     'start',
     ...(port === undefined ? [] : ['--port', String(port)]),
     ...(harness === undefined ? [] : ['--harness', harness]),
@@ -283,30 +293,67 @@ async function servicePort(home) {
   }
 }
 
-async function stopDaemon() {
+async function stopDaemon({ quiet = false, stopManagedService = true } = {}) {
   const home = resolveHome()
+  if (stopManagedService) {
+    let svc
+    try {
+      svc = await getAutostartServiceStatus()
+    } catch (error) {
+      if (!quiet) console.error(`检查常驻服务状态失败：${errorMessage(error)}`)
+      process.exitCode = 1
+      return false
+    }
+    if (svc.loaded) {
+      const res = await stopAutostartService()
+      if (!res.ok) {
+        if (!quiet) console.error(`停止常驻服务失败（${svc.label}）：${res.error || '未知错误'}`)
+        process.exitCode = 1
+        return false
+      }
+      let stillAlive = false
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const pid = await readPid(home)
+        if (pid === undefined || !isAlive(pid)) {
+          stillAlive = false
+          break
+        }
+        stillAlive = true
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 200))
+      }
+      if (stillAlive) {
+        const pid = await readPid(home)
+        if (!quiet) console.error(`常驻服务已请求停止，但进程 PID ${pid} 未在 6 秒内退出，请手动检查`)
+        process.exitCode = 1
+        return false
+      }
+      if (!quiet) console.log(`Easy Remote 常驻服务已停止（${svc.label}）`)
+      return true
+    }
+  }
   const pid = await readPid(home)
   if (pid === undefined || !isAlive(pid)) {
-    console.log('Easy Remote 未在运行')
+    if (!quiet) console.log('Easy Remote 未在运行')
     await rm(pidPath(home), { force: true })
-    return
+    return true
   }
   const line = await commandLineFor(pid)
   if (!line.includes('easyremote')) {
-    console.error(`PID ${pid} 不是 Easy Remote 进程，已拒绝终止`)
+    if (!quiet) console.error(`PID ${pid} 不是 Easy Remote 进程，已拒绝终止`)
     process.exitCode = 1
-    return
+    return false
   }
   process.kill(pid, 'SIGTERM')
   for (let attempt = 0; attempt < 30; attempt += 1) {
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 200))
     if (!isAlive(pid)) {
-      console.log('Easy Remote 已停止')
-      return
+      if (!quiet) console.log('Easy Remote 已停止')
+      return true
     }
   }
-  console.error(`PID ${pid} 未在 6 秒内退出，请手动检查`)
+  if (!quiet) console.error(`PID ${pid} 未在 6 秒内退出，请手动检查`)
   process.exitCode = 1
+  return false
 }
 
 async function showStatus() {
@@ -457,6 +504,50 @@ export async function createServiceConfigSummary(home) {
   return { ...normalized, summary }
 }
 
+async function handleServiceCommand(args) {
+  const [action = 'status', ...rest] = args
+  const home = resolveHome()
+  if (action === 'install') {
+    const options = parseStartArgs(rest)
+    // Stop any manually started daemon first so the service manager does not hit a PID conflict.
+    const stopped = await stopDaemon({ quiet: true, stopManagedService: false })
+    if (!stopped) {
+      throw new Error('无法停止当前运行中的旧 Easy Remote 后台进程，请先手动执行 easyremote stop 后再安装常驻服务')
+    }
+    const programArguments = buildStartProgramArguments({
+      execPath: process.execPath,
+      binPath: BIN_PATH,
+      port: options.port,
+      harness: options.harness,
+    })
+    const result = await installAutostartService({
+      home,
+      logFile: logPath(home),
+      programArguments,
+    })
+    console.log(`已安装并启动常驻服务（${result.label}）：${result.serviceFile}`)
+    return
+  }
+  if (action === 'uninstall') {
+    const result = await uninstallAutostartService()
+    console.log(`已卸载常驻服务（${result.label}）：${result.serviceFile}`)
+    return
+  }
+  if (action === 'status') {
+    const info = await getAutostartServiceStatus()
+    const stateLabel = info.state === 'active' || info.state === 'running'
+      ? '运行中'
+      : info.state === 'activating' || info.state === 'reloading'
+        ? `启动/重启中（${info.state}）`
+        : info.state === 'loaded'
+          ? '已加载（等待拉起或重启中）'
+          : '未运行'
+    console.log(`常驻服务：${info.installed ? '已安装' : '未安装'}，${stateLabel}${info.serviceFile ? `（${info.serviceFile}）` : ''}`)
+    return
+  }
+  throw new Error(`未知 service 子命令：${action}（支持 install | uninstall | status）`)
+}
+
 export async function main(argv) {
   const [command = 'help', ...rest] = argv
   try {
@@ -468,6 +559,8 @@ export async function main(argv) {
       await stopDaemon()
     } else if (command === 'status') {
       await showStatus()
+    } else if (command === 'service') {
+      await handleServiceCommand(rest)
     } else if (command === 'doctor') {
       await doctor()
     } else if (command === 'version' || command === '--version' || command === '-v') {

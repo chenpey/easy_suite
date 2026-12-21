@@ -1,0 +1,40 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "easyremote",
+  "version": "0.3.0",
+  "description": "Always-on mobile remote access for local Codex via Cloudflare Tunnel + Access.",
+  "license": "MIT",
+  "repository": "https://github.com/chenpey/easy_suite",
+  "homepage": "https://github.com/chenpey/easy_suite/tree/main/easyremote",
+  "keywords": [
+    "codex",
+    "remote-access",
+    "cloudflare",
+    "cloudflare-tunnel",
+    "pwa"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/setup/SKILL.md",
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Easy Remote",
+        "shortDescription": "手机常驻远程查看 Codex 进度、审批与发起新任务",
+        "longDescription": "通过 Cloudflare Tunnel + Cloudflare Access 将本机 Codex 封装为移动端优先的常驻 PWA，免手工安装 Node.js，与 DSH 插件共享同一条隧道进程。",
+        "developerName": "chenpey",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://github.com/chenpey/easy_suite/tree/main/easyremote",
+        "defaultPrompt": [
+          "安装并启动 Easy Remote 常驻远程访问服务",
+          "查看 Easy Remote 远程访问状态和手机访问地址",
+          "检查 Easy Remote 环境与 Cloudflare Tunnel 诊断信息"
+        ],
+        "brandColor": "#0F766E"
+      }
+    }
+  }
+}

@@ -45,14 +45,19 @@ const baseRemote = {
 }
 
 test('publicConfig returns a secret-free normalized view', () => {
+  const secretHook = ['https:', '', 'localhost', 'secret', 'token-123'].join('/')
   const view = publicConfig({
     port: '5000',
     apiToken: 'must-not-leak',
     remote: { ...baseRemote, tunnelToken: 'must-not-leak-either' },
+    notifications: { webhookUrl: secretHook, events: ['approval'] },
   })
   assert.equal(view.port, 5000)
   assert.equal('apiToken' in view, false)
   assert.equal('tunnelToken' in view.remote, false)
+  assert.equal('webhookUrl' in view.notifications, false)
+  assert.equal(view.notifications.configured, true)
+  assert.equal(view.notifications.webhookUrlMasked, ['https:', '', 'localhost', '***'].join('/'))
   assert.equal(view.remote.publicHostname, 'codex.example.com')
 })
 

@@ -23,7 +23,9 @@ import {
   verifySessionToken,
 } from './session.js'
 
-const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web')
+const WEB_ROOT = typeof import.meta?.url === 'string' && import.meta.url !== ''
+  ? resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web')
+  : ''
 const MAX_JSON_BACKEND_BYTES = 512 * 1024
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_UPLOAD_CONCURRENCY = 4
@@ -81,8 +83,28 @@ export function isValidAssetPath(relativePath) {
   return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..' && ASSET_SEGMENT.test(segment))
 }
 
+/** Read an embedded web asset when running as a single-file binary, or undefined from source. */
+function getEmbeddedWebAssets() {
+  const bundle = globalThis.__EASYREMOTE_EMBEDDED_WEB__
+  return bundle instanceof Map ? bundle : undefined
+}
+
 /** Deterministic short version of the shipped web assets plus the gateway version. */
 export async function computeWebAssetVersion(webRoot, version = '') {
+  const embedded = getEmbeddedWebAssets()
+  if (embedded !== undefined) {
+    const files = [...embedded.keys()].sort()
+    const hash = createHash('sha256')
+    hash.update(String(version))
+    hash.update('\0')
+    for (const relative of files) {
+      hash.update(relative)
+      hash.update('\0')
+      hash.update(embedded.get(relative))
+      hash.update('\0')
+    }
+    return hash.digest('hex').slice(0, 16)
+  }
   const files = []
   const walk = async (dir, prefix) => {
     const entries = await fs.readdir(dir, { withFileTypes: true })
@@ -560,6 +582,21 @@ export class Gateway {
       await this.#handleUpload(req, res, extraHeaders)
       return
     }
+    if (method === 'POST' && pathname === '/api/hooks/notify') {
+      if (!auth.local) {
+        sendJson(res, 403, {
+          ok: false,
+          error: { code: 'local-only', message: 'Hook 通知接口仅允许本机回环调用' },
+        }, extraHeaders)
+        return
+      }
+      const body = await readJson(req, MAX_JSON_BACKEND_BYTES)
+      const result = typeof this.#service.notifyDesktopHook === 'function'
+        ? await this.#service.notifyDesktopHook(body)
+        : { sent: false }
+      sendJson(res, 200, { ok: true, ...result }, extraHeaders)
+      return
+    }
     if (method === 'POST' && pathname.startsWith('/api/setup/')) {
       if (!auth.local) {
         sendJson(res, 403, {
@@ -903,22 +940,34 @@ export class Gateway {
   }
 
   async #serveStatic(res, relativePath, extraHeaders, html) {
-    const target = resolve(WEB_ROOT, relativePath)
-    if (target !== WEB_ROOT && !target.startsWith(`${WEB_ROOT}${sep}`)) {
-      sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } })
-      return
-    }
+    const embedded = getEmbeddedWebAssets()
     let body
-    try {
-      body = await fs.readFile(target)
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
+    let type
+    if (embedded !== undefined) {
+      const normalized = relativePath.replaceAll('\\', '/')
+      body = embedded.get(normalized)
+      if (body === undefined) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } }, extraHeaders)
         return
       }
-      throw error
+      type = STATIC_TYPES.get(extname(normalized)) ?? 'application/octet-stream'
+    } else {
+      const target = resolve(WEB_ROOT, relativePath)
+      if (target !== WEB_ROOT && !target.startsWith(`${WEB_ROOT}${sep}`)) {
+        sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } })
+        return
+      }
+      try {
+        body = await fs.readFile(target)
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } }, extraHeaders)
+          return
+        }
+        throw error
+      }
+      type = STATIC_TYPES.get(extname(target)) ?? 'application/octet-stream'
     }
-    const type = STATIC_TYPES.get(extname(target)) ?? 'application/octet-stream'
     res.writeHead(200, {
       ...securityHeaders(),
       'content-type': type,
@@ -930,15 +979,25 @@ export class Gateway {
   }
 
   async #serveServiceWorker(res, extraHeaders) {
+    const embedded = getEmbeddedWebAssets()
     let source
-    try {
-      source = await fs.readFile(join(WEB_ROOT, 'sw.js'), 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
+    if (embedded !== undefined) {
+      const raw = embedded.get('sw.js')
+      if (raw === undefined) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } }, extraHeaders)
         return
       }
-      throw error
+      source = raw.toString('utf8')
+    } else {
+      try {
+        source = await fs.readFile(join(WEB_ROOT, 'sw.js'), 'utf8')
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          sendJson(res, 404, { ok: false, error: { code: 'not-found', message: '资源不存在' } }, extraHeaders)
+          return
+        }
+        throw error
+      }
     }
     const version = await this.#getWebAssetVersion()
     const body = Buffer.from(renderServiceWorker(source, version), 'utf8')

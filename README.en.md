@@ -15,7 +15,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.5` |
 | [EasyDSH](easydsh/) | `0.6.1` |
-| [Easy Remote](easyremote/) | `0.2.0` |
+| [Easy Remote](easyremote/) | `0.3.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -82,12 +82,12 @@ See [EasyDSH README](easydsh/README.md) for details.
 
 ### [Easy Remote](easyremote/)
 
-A shared Cloudflare Tunnel + Access remote-access core with CodeX and DSH adapters.
+A shared Cloudflare Tunnel + Access remote-access core with a CodeX standalone gateway and plugin marketplace, a DSH plugin adapter, launchd / systemd always-on services, and single-file binary releases.
 
 - **Scope**: The CodeX adapter is intended for non-official OpenAI subscription setups (custom model providers, OpenAI API-compatible third-party services, or self-hosted gateways). If you use an official OpenAI subscription directly, use OpenAI's official Remote (mobile client) instead.
-- **Core features**: the CodeX adapter provides parallel sessions with live SSE streams, approvals and tool input, thread fork/compact/revert/review, attachments, PTY terminal, file browser/editor, model and config management, account login, and reconnect after refresh; the DSH adapter provides one-click Cloudflare setup, Access JWT verification issuing an owner session, and managed local `cloudflared`. Both adapters share one `easyremote` Tunnel, while Access applications and DNS records remain per public hostname.
+- **Core features**: the CodeX adapter provides parallel sessions with live SSE streams, approvals and tool input, thread fork/compact/revert/review, attachments, PTY terminal, file browser/editor, model and config management, account login, and reconnect after refresh; the DSH adapter provides one-click Cloudflare setup, Access JWT verification issuing an owner session, and managed local `cloudflared`. The Codex plugin marketplace entry needs no local Node.js: it downloads and verifies a single-file binary, registers an always-on launchd / systemd service, and sends approval, completion, and desktop-task webhook notifications. Both adapters share a single `easyremote` Tunnel and one `cloudflared` process, while Access applications and DNS records remain per public hostname.
 - **Stack**: JavaScript (Node.js ≥ 22.19), Codex app-server JSON-RPC, DSH 0.3.x plugin, Cloudflare Tunnel, Cloudflare Access.
-- **Run**: for the CodeX adapter execute `node ./bin/easyremote.js start`, open `http://127.0.0.1:4780`, and finish one-click setup; for the DSH adapter paste `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` in DSH Plugins. Run `npm test` at the project root, and `npm test` inside `src/adapters/dsh` for the DSH adapter tests.
+- **Run**: for the CodeX adapter add `chenpey/easy_suite` (sparse path `easyremote/src/adapters/codex`) in the Codex Desktop plugin marketplace, or run `node ./bin/easyremote.js start` / `easyremote service install` and finish one-click setup at `http://127.0.0.1:4780`; for the DSH adapter paste `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh` in DSH Plugins. `npm run build:binary` builds the four-platform single-file binaries (Bun first, Node SEA fallback). Run `npm test` at the project root, and `npm test` inside `src/adapters/dsh` for the DSH adapter tests.
 
 See [Easy Remote README](easyremote/README.md) for details.
 

@@ -1,0 +1,20 @@
+{
+  "name": "easyremote",
+  "interface": {
+    "displayName": "Easy Remote"
+  },
+  "plugins": [
+    {
+      "name": "easyremote",
+      "source": {
+        "source": "local",
+        "path": "./plugins/easyremote"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${PLUGIN_ROOT}/scripts/notify-hook.sh\"",
+            "statusMessage": "正在通过 Easy Remote 发送任务提醒"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -389,6 +389,7 @@ export async function apply(ctx, rawConfig) {
       token,
       tempDir,
       configPath,
+      sharedStateDir: resolveSharedStateDir(),
     })
     supervisor.start()
   } catch (error) {

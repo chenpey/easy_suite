@@ -30,6 +30,10 @@ test('defaultConfig uses the documented port and no remote access', () => {
       clockSkewSeconds: 30,
       tunnelId: '',
     },
+    notifications: {
+      webhookUrl: '',
+      events: ['approval', 'turnCompleted', 'desktopStop'],
+    },
   })
 })
 

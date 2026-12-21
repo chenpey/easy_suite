@@ -20,6 +20,7 @@ import {
 import { createCredentialStore } from './credentials.js'
 import { Gateway } from './gateway.js'
 import { createLogger } from './log.js'
+import { WebhookNotifier } from './notify.js'
 import { loadSessionSecret, rotateSessionSecret } from './session.js'
 import {
   clearCredential,
@@ -31,6 +32,9 @@ import {
 const INGRESS_SYNC_TIMEOUT_MS = 8_000
 
 export async function readVersion() {
+  if (typeof globalThis.__EASYREMOTE_VERSION__ === 'string' && globalThis.__EASYREMOTE_VERSION__ !== '') {
+    return globalThis.__EASYREMOTE_VERSION__
+  }
   try {
     const text = await fs.readFile(new URL('../../package.json', import.meta.url), 'utf8')
     const parsed = JSON.parse(text)
@@ -65,6 +69,10 @@ export async function createService({
   })
 
   const supervisor = new CloudflaredSupervisor({ logger, home })
+  const notifier = new WebhookNotifier({ getConfig: () => config, logger, fetchImpl })
+  const onHarnessEvent = (event) => {
+    void notifier.notifyHarnessEvent(event)
+  }
   let remoteState = { remote: undefined, jwks: undefined, error: undefined }
   let tunnelGeneration = 0
   let stopping = false
@@ -200,6 +208,10 @@ export async function createService({
       gateway.setSessionSecret(next)
       return {}
     },
+    async notifyDesktopHook(body) {
+      const sent = await notifier.notifyDesktopHook(body)
+      return { sent }
+    },
   }
 
   gateway = new Gateway({
@@ -224,6 +236,7 @@ export async function createService({
     supervisor,
     async start({ port = config.port } = {}) {
       stopping = false
+      harness.on('event', onHarnessEvent)
       await gateway.start(port)
       harness.start()
       applyRemote(config)
@@ -232,6 +245,7 @@ export async function createService({
     async stop() {
       stopping = true
       tunnelGeneration += 1
+      harness.off('event', onHarnessEvent)
       if (remoteState.jwks !== undefined) remoteState.jwks.stop()
       await gateway.stop()
       await supervisor.stop()

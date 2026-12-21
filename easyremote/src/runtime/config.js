@@ -7,6 +7,7 @@ import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, join } from 'node:path'
 import { normalizeIssuer } from '../core/access-jwt.js'
+import { normalizeNotificationsConfig } from './notify.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
   MAX_CLOCK_SKEW_SECONDS,
@@ -94,6 +95,14 @@ function pickRemoteFields(raw) {
   }
 }
 
+function pickNotificationFields(raw) {
+  try {
+    return normalizeNotificationsConfig(raw)
+  } catch {
+    return { webhookUrl: '', events: ['approval', 'turnCompleted'] }
+  }
+}
+
 /** Lenient full-config normalization used when reading the config file. */
 export function normalizeAppConfig(raw) {
   const config = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -102,6 +111,7 @@ export function normalizeAppConfig(raw) {
     cloudflaredPath: optionalPath(config.cloudflaredPath, 'cloudflaredPath'),
     harness: pickHarnessFields(config.harness, config.codexPath),
     remote: pickRemoteFields(config.remote),
+    notifications: pickNotificationFields(config.notifications),
   }
 }
 

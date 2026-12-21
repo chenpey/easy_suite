@@ -3,15 +3,30 @@
  *
  * Raw cloudflared output stays in this process's memory only; DSH logs get
  * state transitions and exit facts, never request headers or tunnel tokens.
+ *
+ * In `token` mode with a `sharedStateDir`, cooperates with the standalone
+ * Easy Remote gateway via `cloudflared-lease.js` so only one `cloudflared`
+ * process runs per shared tunnel token on the same machine.
  */
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import { basename } from 'node:path'
 import { errorMessage } from '../../../core/errors.js'
 import { buildChildEnv } from '../../../core/cloudflared-env.js'
+import {
+  LEASE_HEARTBEAT_INTERVAL_MS,
+  inspectCloudflaredLease,
+  refreshCloudflaredLease,
+  releaseCloudflaredLease,
+  tryClaimCloudflaredLease,
+  updateCloudflaredLeasePid,
+} from '../../../core/cloudflared-lease.js'
 
 export { buildChildEnv }
 
 const MAX_BACKOFF_MS = 30_000
 const OUTPUT_RING_BYTES = 8 * 1024
+const FOLLOWER_POLL_MS = 10_000
 const CONNECTED_PATTERN = /Registered tunnel connection/i
 
 /**
@@ -94,22 +109,30 @@ export class CloudflaredSupervisor {
   #token
   #tempDir
   #configPath
+  #sharedStateDir
+  #leaseOwnerId = ''
+  #leaseOps = new Set()
+  #heartbeatTimer
+  #followerTimer
   #stopped = false
   #started = false
   #stopPromise
+  #fencingPromise
+  #lingeringHandles = new Set()
   #handle
   #retryTimer
   #restarts = 0
   #startedAt = 0
   #connected = false
 
-  constructor({ subprocess, logger, config, token, tempDir, configPath }) {
+  constructor({ subprocess, logger, config, token, tempDir, configPath, sharedStateDir = '' }) {
     this.#subprocess = subprocess
     this.#logger = logger
     this.#config = config
     this.#token = token
     this.#tempDir = tempDir
     this.#configPath = configPath
+    this.#sharedStateDir = typeof sharedStateDir === 'string' ? sharedStateDir : ''
   }
 
   /** Begin supervising cloudflared. Never throws to the caller; failures retry with backoff. */
@@ -135,49 +158,126 @@ export class CloudflaredSupervisor {
     return this.#stopPromise
   }
 
+  #clearFollowerPoll() {
+    if (this.#followerTimer !== undefined) {
+      clearInterval(this.#followerTimer)
+      this.#followerTimer = undefined
+    }
+  }
+
+  #clearHeartbeat() {
+    if (this.#heartbeatTimer !== undefined) {
+      clearInterval(this.#heartbeatTimer)
+      this.#heartbeatTimer = undefined
+    }
+  }
+
+  #usesSharedLease() {
+    return this.#config?.tunnelMode === 'token'
+      && typeof this.#token === 'string' && this.#token !== ''
+      && this.#sharedStateDir !== ''
+  }
+
+  #trackLeaseOp(promise) {
+    this.#leaseOps.add(promise)
+    const done = () => this.#leaseOps.delete(promise)
+    promise.then(done, done)
+    return promise
+  }
+
+  async #settleLeaseOps() {
+    while (this.#leaseOps.size > 0) {
+      await Promise.allSettled([...this.#leaseOps])
+    }
+  }
+
+  async #releaseAttemptLease(ownerId) {
+    if (ownerId === '') return
+    if (this.#leaseOwnerId === ownerId) {
+      this.#leaseOwnerId = ''
+      this.#clearHeartbeat()
+    }
+    if (this.#usesSharedLease()) {
+      await releaseCloudflaredLease({
+        stateDir: this.#sharedStateDir,
+        token: this.#token,
+        ownerId,
+      })
+    }
+  }
+
+  async #terminateHandle(handle) {
+    try {
+      handle.terminate()
+    } catch (error) {
+      this.#logger?.warn?.(`easy-remote: 终止 cloudflared 失败（${errorMessage(error)}）`)
+    }
+    let exited = await waitForExit(handle, 6000)
+    if (!exited) {
+      try {
+        handle.terminate()
+      } catch (error) {
+        this.#logger?.warn?.(`easy-remote: 再次终止 cloudflared 失败（${errorMessage(error)}）`)
+      }
+      exited = await waitForExit(handle, 3000)
+    }
+    if (!exited) {
+      let signaled = false
+      if (typeof handle.kill === 'function') {
+        try {
+          handle.kill('SIGKILL')
+          signaled = true
+        } catch (error) {
+          if (error?.code !== 'ESRCH') {
+            this.#logger?.warn?.(`easy-remote: SIGKILL 终止 cloudflared 失败（${errorMessage(error)}）`)
+          }
+        }
+      }
+      // Even when kill() reports ESRCH the child may have just exited, so
+      // always re-check exit status before deciding to keep the directory.
+      exited = await waitForExit(handle, signaled ? 2000 : 500)
+    }
+    return exited
+  }
+
   async #doStop() {
     if (this.#retryTimer !== undefined) {
       clearTimeout(this.#retryTimer)
       this.#retryTimer = undefined
     }
+    this.#clearFollowerPoll()
+    this.#clearHeartbeat()
+    if (this.#leaseOps.size > 0) await this.#settleLeaseOps()
+    let allExited = true
+    if (this.#fencingPromise !== undefined) {
+      // Any handle that failed to exit during fencing stays in #lingeringHandles
+      // and will be retried below; do not poison allExited before that retry.
+      await this.#fencingPromise
+    }
     const handle = this.#handle
-    this.#handle = undefined
     if (handle !== undefined) {
-      try {
-        handle.terminate()
-      } catch (error) {
-        this.#logger?.warn?.(`easy-remote: 终止 cloudflared 失败（${errorMessage(error)}）`)
-      }
-      let exited = await waitForExit(handle, 6000)
-      if (!exited) {
-        try {
-          handle.terminate()
-        } catch (error) {
-          this.#logger?.warn?.(`easy-remote: 再次终止 cloudflared 失败（${errorMessage(error)}）`)
-        }
-        exited = await waitForExit(handle, 3000)
-      }
-      if (!exited) {
-        let signaled = false
-        if (typeof handle.kill === 'function') {
-          try {
-            handle.kill('SIGKILL')
-            signaled = true
-          } catch (error) {
-            if (error?.code !== 'ESRCH') {
-              this.#logger?.warn?.(`easy-remote: SIGKILL 终止 cloudflared 失败（${errorMessage(error)}）`)
-            }
-          }
-        }
-        // Even when kill() reports ESRCH the child may have just exited, so
-        // always re-check exit status before deciding to keep the directory.
-        exited = await waitForExit(handle, signaled ? 2000 : 500)
-        if (!exited) {
-          this.#logger?.warn?.(`easy-remote: cloudflared 未在期限内退出；保留临时目录 ${this.#tempDir}`)
-          return
-        }
+      const exited = await this.#terminateHandle(handle)
+      if (exited) {
+        if (this.#handle === handle) this.#handle = undefined
+      } else {
+        this.#lingeringHandles.add(handle)
+        allExited = false
       }
     }
+    for (const lingering of [...this.#lingeringHandles]) {
+      if (lingering === handle) continue
+      const exited = await this.#terminateHandle(lingering)
+      if (exited) this.#lingeringHandles.delete(lingering)
+      else allExited = false
+    }
+    if (!allExited) {
+      // Allow a subsequent stop() call to retry terminating lingering handles.
+      this.#stopPromise = undefined
+      this.#leaseOwnerId = ''
+      this.#logger?.warn?.(`easy-remote: cloudflared 未在期限内退出；保留临时目录 ${this.#tempDir} 且暂不释放共享租约`)
+      return
+    }
+    await this.#releaseAttemptLease(this.#leaseOwnerId)
     try {
       await fs.rm(this.#tempDir, { recursive: true, force: true })
     } catch (error) {
@@ -187,16 +287,56 @@ export class CloudflaredSupervisor {
 
   async #spawnLoop() {
     if (this.#stopped) return
+
+    let ownerId = ''
+    if (this.#usesSharedLease()) {
+      ownerId = randomUUID()
+      let claim
+      try {
+        claim = await tryClaimCloudflaredLease({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId,
+        })
+      } catch (error) {
+        if (this.#stopped) return
+        this.#logger?.warn?.(`easy-remote: 检查共享 cloudflared 租约失败，将退避重试（${errorMessage(error)}）`)
+        this.#backoff()
+        return
+      }
+      if (this.#stopped) {
+        if (claim.role === 'leader') {
+          await releaseCloudflaredLease({
+            stateDir: this.#sharedStateDir,
+            token: this.#token,
+            ownerId,
+          })
+        }
+        return
+      }
+      if (claim.role === 'follower') {
+        this.#connected = claim.childPid > 0
+        this.#logger?.info?.(`easy-remote: 检测到同隧道 cloudflared 已在运行（PID ${claim.holderPid}），复用共享隧道进程`)
+        this.#watchFollower()
+        return
+      }
+      this.#leaseOwnerId = ownerId
+    }
+
     let executable
     try {
       executable = await resolveCloudflaredExecutable(this.#subprocess, this.#config.cloudflaredPath)
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId)
       if (this.#stopped) return
       this.#logger?.warn?.('easy-remote: 找不到可执行的 cloudflared', error)
       this.#backoff()
       return
     }
-    if (this.#stopped) return
+    if (this.#stopped) {
+      await this.#releaseAttemptLease(ownerId)
+      return
+    }
 
     let invocation
     try {
@@ -208,6 +348,7 @@ export class CloudflaredSupervisor {
         token: this.#token,
       })
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId)
       this.#logger?.warn?.(`easy-remote: cloudflared 参数无效（${errorMessage(error)}）`)
       return
     }
@@ -222,32 +363,149 @@ export class CloudflaredSupervisor {
         env: buildChildEnv(process.env, { token: invocation.env.TUNNEL_TOKEN }),
       })
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId)
       if (this.#stopped) return
       this.#logger?.warn?.(`easy-remote: cloudflared 启动失败（${errorMessage(error)}）`)
       this.#backoff()
       return
     }
 
+    const executableName = basename(executable)
     this.#handle = handle
     this.#startedAt = performance.now()
     this.#connected = false
+    let fenced = false
+    const onLeaseLost = () => {
+      if (fenced || this.#stopped || this.#leaseOwnerId !== ownerId) return
+      fenced = true
+      this.#clearHeartbeat()
+      this.#leaseOwnerId = ''
+      this.#connected = false
+      this.#logger?.warn?.('easy-remote: 共享 cloudflared 租约已被其他实例接管，正在停止本地旧进程并切换为跟随模式')
+      if (this.#handle === handle) this.#handle = undefined
+      this.#lingeringHandles.add(handle)
+      const termination = this.#terminateHandle(handle)
+      this.#fencingPromise = termination
+      void termination.then((exited) => {
+        if (this.#fencingPromise === termination) this.#fencingPromise = undefined
+        if (exited) this.#lingeringHandles.delete(handle)
+        if (this.#stopped) return
+        if (!exited) {
+          this.#logger?.warn?.('easy-remote: 共享 cloudflared 失租后旧进程未能退出，已暂停切换以避免重复进程')
+          void handle.done.then(() => {
+            this.#lingeringHandles.delete(handle)
+            if (this.#stopped) return
+            void this.#spawnLoop().catch((error) => {
+              if (this.#stopped) return
+              this.#logger?.warn?.(`easy-remote: cloudflared 延迟切换异常（${errorMessage(error)}）`)
+              this.#backoff()
+            })
+          }, () => {
+            this.#lingeringHandles.delete(handle)
+          })
+          return
+        }
+        void this.#spawnLoop().catch((error) => {
+          if (this.#stopped) return
+          this.#logger?.warn?.(`easy-remote: cloudflared 租约切换异常（${errorMessage(error)}）`)
+          this.#backoff()
+        })
+      })
+    }
+    if (ownerId !== '') {
+      const childPid = Number.isInteger(handle?.pid) && handle.pid > 0 ? handle.pid : process.pid
+      void this.#trackLeaseOp(
+        updateCloudflaredLeasePid({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId,
+          pid: childPid,
+          executableName,
+        }).then((ok) => {
+          if (!ok) onLeaseLost()
+        }).catch((error) => {
+          this.#logger?.warn?.(`easy-remote: 更新共享 cloudflared 租约 PID 失败（${errorMessage(error)}）`)
+        }),
+      )
+      this.#startHeartbeat(ownerId, childPid, executableName, onLeaseLost)
+    }
     this.#watch(handle)
     const onEnd = () => {
       if (this.#handle === handle) this.#handle = undefined
-      if (this.#stopped) return
+      if (this.#stopped || fenced) return
+      void this.#trackLeaseOp(this.#releaseAttemptLease(ownerId))
       if (performance.now() - this.#startedAt >= 60_000) this.#restarts = 0
     }
     handle.done.then((outcome) => {
       onEnd()
-      if (this.#stopped) return
+      if (this.#stopped || fenced) return
       this.#logger?.warn?.(`easy-remote: cloudflared 退出（code=${outcome.exitCode} signal=${outcome.signal}）`)
       this.#backoff()
     }, (error) => {
       onEnd()
-      if (this.#stopped) return
+      if (this.#stopped || fenced) return
       this.#logger?.warn?.(`easy-remote: cloudflared 进程失败（${errorMessage(error)}）`)
       this.#backoff()
     })
+  }
+
+  #startHeartbeat(ownerId, pid, executableName, onLeaseLost) {
+    this.#clearHeartbeat()
+    this.#heartbeatTimer = setInterval(() => {
+      if (this.#stopped || this.#leaseOwnerId !== ownerId) {
+        this.#clearHeartbeat()
+        return
+      }
+      void this.#trackLeaseOp(
+        refreshCloudflaredLease({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId,
+          pid,
+          executableName,
+        }).then((ok) => {
+          if (!ok) onLeaseLost()
+        }).catch((error) => {
+          this.#logger?.warn?.(`easy-remote: 刷新共享 cloudflared 租约心跳失败（${errorMessage(error)}）`)
+        }),
+      )
+    }, LEASE_HEARTBEAT_INTERVAL_MS)
+    this.#heartbeatTimer.unref?.()
+  }
+
+  #watchFollower() {
+    this.#clearFollowerPoll()
+    let checking = false
+    this.#followerTimer = setInterval(() => {
+      if (this.#stopped) {
+        this.#clearFollowerPoll()
+        return
+      }
+      if (checking) return
+      checking = true
+      void inspectCloudflaredLease({
+        stateDir: this.#sharedStateDir,
+        token: this.#token,
+      }).then((info) => {
+        checking = false
+        if (this.#stopped) return
+        if (info.active) {
+          this.#connected = info.childPid > 0
+          return
+        }
+        this.#clearFollowerPoll()
+        this.#connected = false
+        this.#logger?.info?.('easy-remote: 共享 cloudflared 进程已失效，正在接管启动隧道')
+        void this.#spawnLoop().catch((error) => {
+          if (this.#stopped) return
+          this.#logger?.warn?.(`easy-remote: cloudflared 接管异常（${errorMessage(error)}）`)
+          this.#backoff()
+        })
+      }).catch(() => {
+        checking = false
+      })
+    }, FOLLOWER_POLL_MS)
+    this.#followerTimer.unref?.()
   }
 
   #watch(handle) {

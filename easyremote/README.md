@@ -16,7 +16,8 @@
 | 共享内核 | `src/core/` | Cloudflare API 一键配置与 ingress 同步、Access JWT 校验与 JWKS 缓存、文件锁、可执行文件查找、`cloudflared` 子进程环境、主机名/身份校验与错误类型 |
 | 独立网关运行时 | `src/runtime/`、`bin/easyremote.js`、`web/shell/` | 通用 HTTP/SSE 网关、会话签名与鉴权、`cloudflared` 托管、凭据存储、日志、CLI，以及通用移动端外壳（终端、文件、通知、远程设置、诊断） |
 | Coding Agent Harness | `src/harnesses/`、`web/codex/` | Harness 注册表与代理实现（当前内置 `codex`：app-server 桥接、会话/审批/Diff UI） |
-| DSH 插件适配器 | `src/adapters/dsh/` | 独立 npm 包 `dsh-easy-remote`：DSH 鉴权 Provider、`PeerStore`、设置页与 `cloudflared` 生命周期 |
+| DSH 插件适配器 | `src/adapters/dsh/` | 独立 npm 包 `dsh-easy-remote`：DSH 鉴权 Provider、`PeerStore`、设置页与共享 `cloudflared` 生命周期 |
+| Codex 插件市场 | `src/adapters/codex/` | OpenAI Codex 插件市场包（零常驻 MCP、自动拉取单文件二进制、注册开机常驻服务与可选桌面 Stop Hook） |
 
 ## 独立网关功能（`codex` Harness）
 
@@ -37,6 +38,9 @@
 ```sh
 node ./bin/easyremote.js start                         # 前台启动（默认 127.0.0.1:4780，harness=codex）
 node ./bin/easyremote.js start --port 4780 --harness codex --daemon
+node ./bin/easyremote.js service install               # 注册并启动开机自启常驻服务（launchd / systemd）
+node ./bin/easyremote.js service status                # 查看常驻服务状态
+node ./bin/easyremote.js service uninstall             # 卸载常驻服务
 node ./bin/easyremote.js status                        # 查看服务、Tunnel 与 Harness 状态
 node ./bin/easyremote.js stop                          # 停止后台服务
 node ./bin/easyremote.js doctor                        # 检查环境、配置与依赖
@@ -76,22 +80,25 @@ node ./bin/easyremote.js version
 - **端口与 Harness 变更**：启动时传入不同 `--port` 会自动同步 Tunnel ingress；运行中修改端口或切换 Harness 仅保存配置，重启服务后生效。可在 **设置 → 关于与诊断** 中重启当前 Harness。
 - **访问与资源上限**：文件接口仅允许访问上传目录、已登记工作区与用户浏览过的目录；上传上限 20 MB（最多 4 并发、120 秒超时），图片预览上限 15 MB，文本编辑上限 1 MB，终端缓冲每实例约 2 MB，SSE 最多 32 并发。
 
-## DSH 插件适配器
+## 插件适配器（DSH & Codex）
 
-`src/adapters/dsh/` 是独立插件包 `dsh-easy-remote`，与独立网关共用 `src/core/` 及同一个名为 `easyremote` 的 Cloudflare Tunnel（同账号、同本机下按公网主机名各自维护 Access 应用、DNS 与 ingress）。
+DSH 插件与 Codex 插件并列在 `src/adapters/` 下，共用 `src/core/` 与同一个名为 `easyremote` 的 Cloudflare Tunnel；同机同时运行时通过 `src/core/cloudflared-lease.js` 协调，**仅启动唯一一个 `cloudflared` 进程**（主进程退出时另一端自动接管）。
 
-- 安装：在 DSH **Plugins → 添加插件** 中粘贴 `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh`。
-- 详见 [DSH 适配器 README](src/adapters/dsh/README.md)。
+- **DSH 插件**：在 DSH **Plugins → 添加插件** 中粘贴 `github:chenpey/easy_suite#main&path:/easyremote/src/adapters/dsh`（详见 [DSH 适配器 README](src/adapters/dsh/README.md)）。
+- **Codex 插件**：在 Codex Desktop **设置 → 插件 → 添加插件市场** 中填来源 `chenpey/easy_suite`、Git 引用 `main`、稀疏路径 `easyremote/src/adapters/codex`（详见 [Codex 插件 README](src/adapters/codex/README.md)）。
 
 ## 开发与测试
 
 ```sh
 npm test                 # 独立网关与核心单测（含 DSH dist 一致性校验）
 npm run build:dsh        # 构建 DSH 插件 dist/（修改 src/core/ 后需重新执行）
+npm run build:binary     # 构建免 Node.js 单文件二进制（自动优先 Bun，回退 Node SEA）
 npm run test:dsh         # DSH 插件单测（需先在 src/adapters/dsh 安装 devDependencies）
 ```
 
 独立网关运行时零第三方依赖；修改 `src/core/` 后需重新执行 `npm run build:dsh` 同步插件产物。
+
+发布时先在仓库根目录执行 `node scripts/version.mjs bump easyremote minor`（或 `patch` / `major`），推送 `easyremote-v<版本>` 标签后由父仓库 `.github/workflows/easyremote-release.yml` 构建四平台单文件二进制与 `.sha256` 并发布 GitHub Release。
 
 ## 许可
 

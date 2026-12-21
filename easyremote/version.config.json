@@ -4,6 +4,7 @@
   "source": { "type": "json", "path": "package.json", "field": "version" },
   "targets": [
     { "type": "json-field", "path": "package.json", "field": "version" },
-    { "type": "json-field", "path": "src/adapters/dsh/package.json", "field": "version" }
+    { "type": "json-field", "path": "src/adapters/dsh/package.json", "field": "version" },
+    { "type": "json-field", "path": "src/adapters/codex/plugins/easyremote/plugin.json", "field": "version" }
   ]
 }

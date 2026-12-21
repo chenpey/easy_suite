@@ -1,9 +1,9 @@
-/* dsh-easy-remote 0.2.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
+/* dsh-easy-remote 0.3.0 | MIT | bundles @deepseek-ai/schemastery (MIT) */
 
 // src/index.js
-import { promises as fs4 } from "node:fs";
+import { promises as fs5 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // node_modules/.pnpm/@deepseek-ai+cosmokit@1.10.0/node_modules/@deepseek-ai/cosmokit/lib/index.js
 function isNullable(value) {
@@ -2067,7 +2067,9 @@ async function syncCloudflareIngress({
 }
 
 // src/cloudflared.js
-import { promises as fs2 } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { promises as fs3 } from "node:fs";
+import { basename as basename2 } from "node:path";
 
 // ../../core/cloudflared-env.js
 function buildChildEnv(ambient = process.env, { token } = {}) {
@@ -2080,9 +2082,224 @@ function buildChildEnv(ambient = process.env, { token } = {}) {
   return env;
 }
 
+// ../../core/cloudflared-lease.js
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promises as fs2 } from "node:fs";
+import { basename, join as join3 } from "node:path";
+import { promisify } from "node:util";
+var runExecFile = promisify(execFile);
+var LEASE_PREFIX = "cloudflared-lease-";
+var LEASE_HEARTBEAT_INTERVAL_MS = 15e3;
+var DEFAULT_LEASE_TTL_MS = 45e3;
+var SPAWN_CLAIM_TTL_MS = 3e4;
+function tunnelTokenHash(token) {
+  if (typeof token !== "string" || token.trim() === "") return "";
+  return createHash("sha256").update(token.trim()).digest("hex").slice(0, 16);
+}
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+function normalizeExecutableName(name2) {
+  if (typeof name2 !== "string" || name2.trim() === "") return "cloudflared";
+  const base = basename(name2.trim()).toLowerCase();
+  return base || "cloudflared";
+}
+async function isCloudflaredCommand(pid, expectedName = "cloudflared") {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === "win32") return true;
+  try {
+    const { stdout } = await runExecFile("ps", ["-p", String(pid), "-o", "command="], { timeout: 2e3 });
+    const line = stdout.trim().toLowerCase();
+    if (line === "") return false;
+    const expected = normalizeExecutableName(expectedName);
+    if (line.includes("cloudflared") || line.includes(expected)) return true;
+    return line.includes("tunnel") && line.includes("--no-autoupdate");
+  } catch {
+    return true;
+  }
+}
+function leaseFilePath(stateDir, hash) {
+  return join3(stateDir, `${LEASE_PREFIX}${hash}.json`);
+}
+function leaseLockName(hash) {
+  return `${LEASE_PREFIX}${hash}.lock`;
+}
+async function readLeaseRaw(filePath) {
+  try {
+    const raw = await fs2.readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object") return void 0;
+    return parsed;
+  } catch {
+    return void 0;
+  }
+}
+async function writeLeaseAtomic(filePath, record) {
+  const temp = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2, 10)}.tmp`;
+  await fs2.writeFile(temp, `${JSON.stringify(record)}
+`, { mode: 384 });
+  if (process.platform !== "win32") await fs2.chmod(temp, 384).catch(() => {
+  });
+  await fs2.rename(temp, filePath);
+}
+async function isLeaseRecordAlive(record, {
+  isAlive = isProcessAlive,
+  verifyCloudflared = isCloudflaredCommand,
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+  now = Date.now()
+} = {}) {
+  if (!record || typeof record !== "object") return false;
+  const updatedAt = Number(record.updatedAt ?? 0);
+  if (!Number.isFinite(updatedAt) || updatedAt <= 0) return false;
+  const age = now - updatedAt;
+  const childPid = Number(record.pid);
+  const ownerPid = Number(record.ownerPid);
+  if (Number.isInteger(childPid) && childPid > 0) {
+    if (age > ttlMs) return false;
+    if (!isAlive(childPid)) return false;
+    if (Number.isInteger(ownerPid) && ownerPid > 0 && !isAlive(ownerPid)) return false;
+    if (childPid !== ownerPid && typeof verifyCloudflared === "function") {
+      return await verifyCloudflared(childPid, normalizeExecutableName(record.executableName));
+    }
+    return true;
+  }
+  if (Number.isInteger(ownerPid) && ownerPid > 0 && isAlive(ownerPid)) {
+    return age >= 0 && age < SPAWN_CLAIM_TTL_MS;
+  }
+  return false;
+}
+async function tryClaimCloudflaredLease({
+  stateDir,
+  token,
+  ownerId,
+  isAlive = isProcessAlive,
+  verifyCloudflared = isCloudflaredCommand,
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+  now
+}) {
+  const hash = tunnelTokenHash(token);
+  if (typeof stateDir !== "string" || stateDir.trim() === "" || hash === "") {
+    return { role: "leader" };
+  }
+  const filePath = leaseFilePath(stateDir, hash);
+  return withFileLock(stateDir, async () => {
+    const existing = await readLeaseRaw(filePath);
+    const alive = existing !== void 0 && existing.ownerId !== ownerId && await isLeaseRecordAlive(existing, {
+      isAlive,
+      verifyCloudflared,
+      ttlMs,
+      now: now ?? Date.now()
+    });
+    if (alive) {
+      const childPid = Number.isInteger(existing.pid) && existing.pid > 0 ? existing.pid : 0;
+      return {
+        role: "follower",
+        holderPid: childPid || Number(existing.ownerPid) || 0,
+        childPid,
+        holderOwnerPid: Number(existing.ownerPid) || 0
+      };
+    }
+    await fs2.mkdir(stateDir, { recursive: true, mode: 448 });
+    await writeLeaseAtomic(filePath, {
+      pid: 0,
+      ownerPid: process.pid,
+      ownerId,
+      tokenHash: hash,
+      executableName: "cloudflared",
+      updatedAt: now ?? Date.now()
+    });
+    return { role: "leader" };
+  }, { lockFile: leaseLockName(hash) });
+}
+async function updateCloudflaredLeasePid({
+  stateDir,
+  token,
+  ownerId,
+  pid,
+  executableName,
+  now
+}) {
+  const hash = tunnelTokenHash(token);
+  if (typeof stateDir !== "string" || stateDir.trim() === "" || hash === "") return false;
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  const filePath = leaseFilePath(stateDir, hash);
+  return withFileLock(stateDir, async () => {
+    const existing = await readLeaseRaw(filePath);
+    if (existing?.ownerId !== ownerId) return false;
+    await writeLeaseAtomic(filePath, {
+      ...existing,
+      pid,
+      ownerPid: process.pid,
+      executableName: executableName !== void 0 ? normalizeExecutableName(executableName) : normalizeExecutableName(existing.executableName),
+      updatedAt: now ?? Date.now()
+    });
+    return true;
+  }, { lockFile: leaseLockName(hash) });
+}
+async function refreshCloudflaredLease({
+  stateDir,
+  token,
+  ownerId,
+  pid,
+  executableName,
+  now
+}) {
+  return updateCloudflaredLeasePid({ stateDir, token, ownerId, pid, executableName, now });
+}
+async function releaseCloudflaredLease({ stateDir, token, ownerId }) {
+  const hash = tunnelTokenHash(token);
+  if (typeof stateDir !== "string" || stateDir.trim() === "" || hash === "") return;
+  const filePath = leaseFilePath(stateDir, hash);
+  await withFileLock(stateDir, async () => {
+    const existing = await readLeaseRaw(filePath);
+    if (existing?.ownerId !== ownerId) return;
+    await fs2.rm(filePath, { force: true });
+  }, { lockFile: leaseLockName(hash) }).catch(() => {
+  });
+}
+async function inspectCloudflaredLease({
+  stateDir,
+  token,
+  isAlive = isProcessAlive,
+  verifyCloudflared = isCloudflaredCommand,
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+  now
+}) {
+  const hash = tunnelTokenHash(token);
+  if (typeof stateDir !== "string" || stateDir.trim() === "" || hash === "") {
+    return { active: false, pid: 0, ownerPid: 0, ownerId: "" };
+  }
+  const existing = await readLeaseRaw(leaseFilePath(stateDir, hash));
+  const alive = await isLeaseRecordAlive(existing, {
+    isAlive,
+    verifyCloudflared,
+    ttlMs,
+    now: now ?? Date.now()
+  });
+  if (!alive) {
+    return { active: false, pid: 0, childPid: 0, ownerPid: 0, ownerId: "" };
+  }
+  const childPid = Number.isInteger(existing.pid) && existing.pid > 0 ? existing.pid : 0;
+  return {
+    active: true,
+    pid: childPid || Number(existing.ownerPid) || 0,
+    childPid,
+    ownerPid: Number(existing.ownerPid) || 0,
+    ownerId: typeof existing.ownerId === "string" ? existing.ownerId : ""
+  };
+}
+
 // src/cloudflared.js
 var MAX_BACKOFF_MS = 3e4;
 var OUTPUT_RING_BYTES = 8 * 1024;
+var FOLLOWER_POLL_MS = 1e4;
 var CONNECTED_PATTERN = /Registered tunnel connection/i;
 function buildIngressConfig({ tunnelId, credentialsFile, publicHostname, origin }) {
   const q = (value) => JSON.stringify(value);
@@ -2142,21 +2359,29 @@ var CloudflaredSupervisor = class {
   #token;
   #tempDir;
   #configPath;
+  #sharedStateDir;
+  #leaseOwnerId = "";
+  #leaseOps = /* @__PURE__ */ new Set();
+  #heartbeatTimer;
+  #followerTimer;
   #stopped = false;
   #started = false;
   #stopPromise;
+  #fencingPromise;
+  #lingeringHandles = /* @__PURE__ */ new Set();
   #handle;
   #retryTimer;
   #restarts = 0;
   #startedAt = 0;
   #connected = false;
-  constructor({ subprocess, logger, config, token, tempDir, configPath }) {
+  constructor({ subprocess, logger, config, token, tempDir, configPath, sharedStateDir = "" }) {
     this.#subprocess = subprocess;
     this.#logger = logger;
     this.#config = config;
     this.#token = token;
     this.#tempDir = tempDir;
     this.#configPath = configPath;
+    this.#sharedStateDir = typeof sharedStateDir === "string" ? sharedStateDir : "";
   }
   /** Begin supervising cloudflared. Never throws to the caller; failures retry with backoff. */
   start() {
@@ -2179,65 +2404,168 @@ var CloudflaredSupervisor = class {
     this.#stopPromise = this.#doStop();
     return this.#stopPromise;
   }
+  #clearFollowerPoll() {
+    if (this.#followerTimer !== void 0) {
+      clearInterval(this.#followerTimer);
+      this.#followerTimer = void 0;
+    }
+  }
+  #clearHeartbeat() {
+    if (this.#heartbeatTimer !== void 0) {
+      clearInterval(this.#heartbeatTimer);
+      this.#heartbeatTimer = void 0;
+    }
+  }
+  #usesSharedLease() {
+    return this.#config?.tunnelMode === "token" && typeof this.#token === "string" && this.#token !== "" && this.#sharedStateDir !== "";
+  }
+  #trackLeaseOp(promise) {
+    this.#leaseOps.add(promise);
+    const done = () => this.#leaseOps.delete(promise);
+    promise.then(done, done);
+    return promise;
+  }
+  async #settleLeaseOps() {
+    while (this.#leaseOps.size > 0) {
+      await Promise.allSettled([...this.#leaseOps]);
+    }
+  }
+  async #releaseAttemptLease(ownerId) {
+    if (ownerId === "") return;
+    if (this.#leaseOwnerId === ownerId) {
+      this.#leaseOwnerId = "";
+      this.#clearHeartbeat();
+    }
+    if (this.#usesSharedLease()) {
+      await releaseCloudflaredLease({
+        stateDir: this.#sharedStateDir,
+        token: this.#token,
+        ownerId
+      });
+    }
+  }
+  async #terminateHandle(handle) {
+    try {
+      handle.terminate();
+    } catch (error) {
+      this.#logger?.warn?.(`easy-remote: \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+    }
+    let exited = await waitForExit(handle, 6e3);
+    if (!exited) {
+      try {
+        handle.terminate();
+      } catch (error) {
+        this.#logger?.warn?.(`easy-remote: \u518D\u6B21\u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+      }
+      exited = await waitForExit(handle, 3e3);
+    }
+    if (!exited) {
+      let signaled = false;
+      if (typeof handle.kill === "function") {
+        try {
+          handle.kill("SIGKILL");
+          signaled = true;
+        } catch (error) {
+          if (error?.code !== "ESRCH") {
+            this.#logger?.warn?.(`easy-remote: SIGKILL \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+          }
+        }
+      }
+      exited = await waitForExit(handle, signaled ? 2e3 : 500);
+    }
+    return exited;
+  }
   async #doStop() {
     if (this.#retryTimer !== void 0) {
       clearTimeout(this.#retryTimer);
       this.#retryTimer = void 0;
     }
+    this.#clearFollowerPoll();
+    this.#clearHeartbeat();
+    if (this.#leaseOps.size > 0) await this.#settleLeaseOps();
+    let allExited = true;
+    if (this.#fencingPromise !== void 0) {
+      await this.#fencingPromise;
+    }
     const handle = this.#handle;
-    this.#handle = void 0;
     if (handle !== void 0) {
-      try {
-        handle.terminate();
-      } catch (error) {
-        this.#logger?.warn?.(`easy-remote: \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
-      }
-      let exited = await waitForExit(handle, 6e3);
-      if (!exited) {
-        try {
-          handle.terminate();
-        } catch (error) {
-          this.#logger?.warn?.(`easy-remote: \u518D\u6B21\u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
-        }
-        exited = await waitForExit(handle, 3e3);
-      }
-      if (!exited) {
-        let signaled = false;
-        if (typeof handle.kill === "function") {
-          try {
-            handle.kill("SIGKILL");
-            signaled = true;
-          } catch (error) {
-            if (error?.code !== "ESRCH") {
-              this.#logger?.warn?.(`easy-remote: SIGKILL \u7EC8\u6B62 cloudflared \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
-            }
-          }
-        }
-        exited = await waitForExit(handle, signaled ? 2e3 : 500);
-        if (!exited) {
-          this.#logger?.warn?.(`easy-remote: cloudflared \u672A\u5728\u671F\u9650\u5185\u9000\u51FA\uFF1B\u4FDD\u7559\u4E34\u65F6\u76EE\u5F55 ${this.#tempDir}`);
-          return;
-        }
+      const exited = await this.#terminateHandle(handle);
+      if (exited) {
+        if (this.#handle === handle) this.#handle = void 0;
+      } else {
+        this.#lingeringHandles.add(handle);
+        allExited = false;
       }
     }
+    for (const lingering of [...this.#lingeringHandles]) {
+      if (lingering === handle) continue;
+      const exited = await this.#terminateHandle(lingering);
+      if (exited) this.#lingeringHandles.delete(lingering);
+      else allExited = false;
+    }
+    if (!allExited) {
+      this.#stopPromise = void 0;
+      this.#leaseOwnerId = "";
+      this.#logger?.warn?.(`easy-remote: cloudflared \u672A\u5728\u671F\u9650\u5185\u9000\u51FA\uFF1B\u4FDD\u7559\u4E34\u65F6\u76EE\u5F55 ${this.#tempDir} \u4E14\u6682\u4E0D\u91CA\u653E\u5171\u4EAB\u79DF\u7EA6`);
+      return;
+    }
+    await this.#releaseAttemptLease(this.#leaseOwnerId);
     try {
-      await fs2.rm(this.#tempDir, { recursive: true, force: true });
+      await fs3.rm(this.#tempDir, { recursive: true, force: true });
     } catch (error) {
       this.#logger?.warn?.(`easy-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
     }
   }
   async #spawnLoop() {
     if (this.#stopped) return;
+    let ownerId = "";
+    if (this.#usesSharedLease()) {
+      ownerId = randomUUID();
+      let claim;
+      try {
+        claim = await tryClaimCloudflaredLease({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId
+        });
+      } catch (error) {
+        if (this.#stopped) return;
+        this.#logger?.warn?.(`easy-remote: \u68C0\u67E5\u5171\u4EAB cloudflared \u79DF\u7EA6\u5931\u8D25\uFF0C\u5C06\u9000\u907F\u91CD\u8BD5\uFF08${errorMessage(error)}\uFF09`);
+        this.#backoff();
+        return;
+      }
+      if (this.#stopped) {
+        if (claim.role === "leader") {
+          await releaseCloudflaredLease({
+            stateDir: this.#sharedStateDir,
+            token: this.#token,
+            ownerId
+          });
+        }
+        return;
+      }
+      if (claim.role === "follower") {
+        this.#connected = claim.childPid > 0;
+        this.#logger?.info?.(`easy-remote: \u68C0\u6D4B\u5230\u540C\u96A7\u9053 cloudflared \u5DF2\u5728\u8FD0\u884C\uFF08PID ${claim.holderPid}\uFF09\uFF0C\u590D\u7528\u5171\u4EAB\u96A7\u9053\u8FDB\u7A0B`);
+        this.#watchFollower();
+        return;
+      }
+      this.#leaseOwnerId = ownerId;
+    }
     let executable;
     try {
       executable = await resolveCloudflaredExecutable(this.#subprocess, this.#config.cloudflaredPath);
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId);
       if (this.#stopped) return;
       this.#logger?.warn?.("easy-remote: \u627E\u4E0D\u5230\u53EF\u6267\u884C\u7684 cloudflared", error);
       this.#backoff();
       return;
     }
-    if (this.#stopped) return;
+    if (this.#stopped) {
+      await this.#releaseAttemptLease(ownerId);
+      return;
+    }
     let invocation;
     try {
       invocation = buildInvocation({
@@ -2248,6 +2576,7 @@ var CloudflaredSupervisor = class {
         token: this.#token
       });
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId);
       this.#logger?.warn?.(`easy-remote: cloudflared \u53C2\u6570\u65E0\u6548\uFF08${errorMessage(error)}\uFF09`);
       return;
     }
@@ -2261,31 +2590,146 @@ var CloudflaredSupervisor = class {
         env: buildChildEnv(process.env, { token: invocation.env.TUNNEL_TOKEN })
       });
     } catch (error) {
+      await this.#releaseAttemptLease(ownerId);
       if (this.#stopped) return;
       this.#logger?.warn?.(`easy-remote: cloudflared \u542F\u52A8\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
       this.#backoff();
       return;
     }
+    const executableName = basename2(executable);
     this.#handle = handle;
     this.#startedAt = performance.now();
     this.#connected = false;
+    let fenced = false;
+    const onLeaseLost = () => {
+      if (fenced || this.#stopped || this.#leaseOwnerId !== ownerId) return;
+      fenced = true;
+      this.#clearHeartbeat();
+      this.#leaseOwnerId = "";
+      this.#connected = false;
+      this.#logger?.warn?.("easy-remote: \u5171\u4EAB cloudflared \u79DF\u7EA6\u5DF2\u88AB\u5176\u4ED6\u5B9E\u4F8B\u63A5\u7BA1\uFF0C\u6B63\u5728\u505C\u6B62\u672C\u5730\u65E7\u8FDB\u7A0B\u5E76\u5207\u6362\u4E3A\u8DDF\u968F\u6A21\u5F0F");
+      if (this.#handle === handle) this.#handle = void 0;
+      this.#lingeringHandles.add(handle);
+      const termination = this.#terminateHandle(handle);
+      this.#fencingPromise = termination;
+      void termination.then((exited) => {
+        if (this.#fencingPromise === termination) this.#fencingPromise = void 0;
+        if (exited) this.#lingeringHandles.delete(handle);
+        if (this.#stopped) return;
+        if (!exited) {
+          this.#logger?.warn?.("easy-remote: \u5171\u4EAB cloudflared \u5931\u79DF\u540E\u65E7\u8FDB\u7A0B\u672A\u80FD\u9000\u51FA\uFF0C\u5DF2\u6682\u505C\u5207\u6362\u4EE5\u907F\u514D\u91CD\u590D\u8FDB\u7A0B");
+          void handle.done.then(() => {
+            this.#lingeringHandles.delete(handle);
+            if (this.#stopped) return;
+            void this.#spawnLoop().catch((error) => {
+              if (this.#stopped) return;
+              this.#logger?.warn?.(`easy-remote: cloudflared \u5EF6\u8FDF\u5207\u6362\u5F02\u5E38\uFF08${errorMessage(error)}\uFF09`);
+              this.#backoff();
+            });
+          }, () => {
+            this.#lingeringHandles.delete(handle);
+          });
+          return;
+        }
+        void this.#spawnLoop().catch((error) => {
+          if (this.#stopped) return;
+          this.#logger?.warn?.(`easy-remote: cloudflared \u79DF\u7EA6\u5207\u6362\u5F02\u5E38\uFF08${errorMessage(error)}\uFF09`);
+          this.#backoff();
+        });
+      });
+    };
+    if (ownerId !== "") {
+      const childPid = Number.isInteger(handle?.pid) && handle.pid > 0 ? handle.pid : process.pid;
+      void this.#trackLeaseOp(
+        updateCloudflaredLeasePid({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId,
+          pid: childPid,
+          executableName
+        }).then((ok) => {
+          if (!ok) onLeaseLost();
+        }).catch((error) => {
+          this.#logger?.warn?.(`easy-remote: \u66F4\u65B0\u5171\u4EAB cloudflared \u79DF\u7EA6 PID \u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+        })
+      );
+      this.#startHeartbeat(ownerId, childPid, executableName, onLeaseLost);
+    }
     this.#watch(handle);
     const onEnd = () => {
       if (this.#handle === handle) this.#handle = void 0;
-      if (this.#stopped) return;
+      if (this.#stopped || fenced) return;
+      void this.#trackLeaseOp(this.#releaseAttemptLease(ownerId));
       if (performance.now() - this.#startedAt >= 6e4) this.#restarts = 0;
     };
     handle.done.then((outcome) => {
       onEnd();
-      if (this.#stopped) return;
+      if (this.#stopped || fenced) return;
       this.#logger?.warn?.(`easy-remote: cloudflared \u9000\u51FA\uFF08code=${outcome.exitCode} signal=${outcome.signal}\uFF09`);
       this.#backoff();
     }, (error) => {
       onEnd();
-      if (this.#stopped) return;
+      if (this.#stopped || fenced) return;
       this.#logger?.warn?.(`easy-remote: cloudflared \u8FDB\u7A0B\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
       this.#backoff();
     });
+  }
+  #startHeartbeat(ownerId, pid, executableName, onLeaseLost) {
+    this.#clearHeartbeat();
+    this.#heartbeatTimer = setInterval(() => {
+      if (this.#stopped || this.#leaseOwnerId !== ownerId) {
+        this.#clearHeartbeat();
+        return;
+      }
+      void this.#trackLeaseOp(
+        refreshCloudflaredLease({
+          stateDir: this.#sharedStateDir,
+          token: this.#token,
+          ownerId,
+          pid,
+          executableName
+        }).then((ok) => {
+          if (!ok) onLeaseLost();
+        }).catch((error) => {
+          this.#logger?.warn?.(`easy-remote: \u5237\u65B0\u5171\u4EAB cloudflared \u79DF\u7EA6\u5FC3\u8DF3\u5931\u8D25\uFF08${errorMessage(error)}\uFF09`);
+        })
+      );
+    }, LEASE_HEARTBEAT_INTERVAL_MS);
+    this.#heartbeatTimer.unref?.();
+  }
+  #watchFollower() {
+    this.#clearFollowerPoll();
+    let checking = false;
+    this.#followerTimer = setInterval(() => {
+      if (this.#stopped) {
+        this.#clearFollowerPoll();
+        return;
+      }
+      if (checking) return;
+      checking = true;
+      void inspectCloudflaredLease({
+        stateDir: this.#sharedStateDir,
+        token: this.#token
+      }).then((info) => {
+        checking = false;
+        if (this.#stopped) return;
+        if (info.active) {
+          this.#connected = info.childPid > 0;
+          return;
+        }
+        this.#clearFollowerPoll();
+        this.#connected = false;
+        this.#logger?.info?.("easy-remote: \u5171\u4EAB cloudflared \u8FDB\u7A0B\u5DF2\u5931\u6548\uFF0C\u6B63\u5728\u63A5\u7BA1\u542F\u52A8\u96A7\u9053");
+        void this.#spawnLoop().catch((error) => {
+          if (this.#stopped) return;
+          this.#logger?.warn?.(`easy-remote: cloudflared \u63A5\u7BA1\u5F02\u5E38\uFF08${errorMessage(error)}\uFF09`);
+          this.#backoff();
+        });
+      }).catch(() => {
+        checking = false;
+      });
+    }, FOLLOWER_POLL_MS);
+    this.#followerTimer.unref?.();
   }
   #watch(handle) {
     let ring = "";
@@ -2327,7 +2771,7 @@ var CloudflaredSupervisor = class {
 
 // src/config.js
 import { homedir as homedir2 } from "node:os";
-import { isAbsolute, join as join3 } from "node:path";
+import { isAbsolute, join as join4 } from "node:path";
 var TUNNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var TUNNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function requireAbsolutePath(raw, field) {
@@ -2367,7 +2811,7 @@ function normalizeConfig(raw) {
       if (!TUNNEL_UUID.test(rawId)) {
         throw new Error("credentialsFile \u5FC5\u586B\uFF1AtunnelId \u4E0D\u662F UUID \u65F6\u65E0\u6CD5\u63A8\u65AD cloudflared \u7684\u51ED\u636E\u6587\u4EF6\u8DEF\u5F84\uFF08\u901A\u5E38\u4E3A ~/.cloudflared/<UUID>.json\uFF09");
       }
-      credentialsFile = join3(homedir2(), ".cloudflared", `${rawId.toLowerCase()}.json`);
+      credentialsFile = join4(homedir2(), ".cloudflared", `${rawId.toLowerCase()}.json`);
     } else {
       credentialsFile = requireAbsolutePath(rawCredentials, "credentialsFile");
     }
@@ -2390,7 +2834,7 @@ function normalizeConfig(raw) {
 }
 
 // src/files.js
-import { constants as fsConstants2, promises as fs3 } from "node:fs";
+import { constants as fsConstants2, promises as fs4 } from "node:fs";
 function openReadOnly() {
   return fsConstants2.O_RDONLY | (fsConstants2.O_NONBLOCK ?? 0) | (fsConstants2.O_NOFOLLOW ?? 0);
 }
@@ -2408,12 +2852,12 @@ function assertSecureStat(stat) {
 }
 async function openRegularFile(filePath) {
   if (!fsConstants2.O_NOFOLLOW) {
-    const linkStat = await fs3.lstat(filePath);
+    const linkStat = await fs4.lstat(filePath);
     if (linkStat.isSymbolicLink()) throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
   }
   let handle;
   try {
-    handle = await fs3.open(filePath, openReadOnly());
+    handle = await fs4.open(filePath, openReadOnly());
   } catch (error) {
     if (error?.code === "ELOOP" || error?.code === "EMLINK") throw new Error("\u4E0D\u80FD\u662F\u7B26\u53F7\u94FE\u63A5");
     throw error;
@@ -2807,7 +3251,7 @@ async function apply(ctx, rawConfig) {
     if (dir === void 0) return tempCleanup;
     tempCleanup = tempCleanup.catch(() => void 0).then(async () => {
       try {
-        await fs4.rm(dir, { recursive: true, force: true });
+        await fs5.rm(dir, { recursive: true, force: true });
         if (tempDir === dir) tempDir = void 0;
       } catch (error) {
         logger?.warn?.("easy-remote: \u6E05\u7406\u4E34\u65F6\u76EE\u5F55\u5931\u8D25", error);
@@ -2917,19 +3361,19 @@ async function apply(ctx, rawConfig) {
   if (disposed) return;
   let configPath;
   try {
-    tempDir = await fs4.mkdtemp(join4(tmpdir(), "dsh-easy-remote-"));
+    tempDir = await fs5.mkdtemp(join5(tmpdir(), "dsh-easy-remote-"));
     if (disposed) {
       await removeTempDir();
       return;
     }
-    await fs4.chmod(tempDir, 448);
+    await fs5.chmod(tempDir, 448);
     if (disposed) {
       await removeTempDir();
       return;
     }
     if (config.tunnelMode === "local") {
-      configPath = join4(tempDir, "config.yml");
-      await fs4.writeFile(
+      configPath = join5(tempDir, "config.yml");
+      await fs5.writeFile(
         configPath,
         buildIngressConfig({
           tunnelId: config.tunnelId,
@@ -2939,7 +3383,7 @@ async function apply(ctx, rawConfig) {
         }),
         { mode: 384 }
       );
-      await fs4.chmod(configPath, 384);
+      await fs5.chmod(configPath, 384);
       if (disposed) {
         await removeTempDir();
         return;
@@ -2982,7 +3426,8 @@ async function apply(ctx, rawConfig) {
       config,
       token,
       tempDir,
-      configPath
+      configPath,
+      sharedStateDir: resolveSharedStateDir()
     });
     supervisor.start();
   } catch (error) {

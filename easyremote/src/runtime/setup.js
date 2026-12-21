@@ -7,6 +7,7 @@ import { isAbsolute } from 'node:path'
 import { CloudflareApiError, normalizeCloudflareApiToken, provisionCloudflare } from '../core/cloudflare-api.js'
 import { HttpError, errorMessage } from '../core/errors.js'
 import { getHarnessDescriptor } from '../harnesses/registry.js'
+import { maskWebhookUrl, normalizeNotificationsConfig } from './notify.js'
 import {
   CLOUDFLARE_API_TOKEN_REF,
   MAX_CLOCK_SKEW_SECONDS,
@@ -46,6 +47,11 @@ export function publicConfig(config) {
       allowedIdentities: normalized.remote.allowedIdentities,
       clockSkewSeconds: normalized.remote.clockSkewSeconds,
       tunnelId: normalized.remote.tunnelId,
+    },
+    notifications: {
+      configured: normalized.notifications.webhookUrl !== '',
+      webhookUrlMasked: maskWebhookUrl(normalized.notifications.webhookUrl),
+      events: normalized.notifications.events,
     },
   }
 }
@@ -190,6 +196,22 @@ export async function saveSetup({ home, current, credentials, body }) {
   }
   const cloudflaredPath = optionalAbsolutePath(optionalString(body.cloudflaredPath, 'cloudflaredPath'), 'cloudflaredPath')
   if (cloudflaredPath !== undefined) config.cloudflaredPath = cloudflaredPath
+
+  if (body.notifications !== undefined) {
+    if (!isRecord(body.notifications)) throw new HttpError('notifications 必须是 JSON 对象', 400)
+    try {
+      config.notifications = normalizeNotificationsConfig({
+        webhookUrl: body.notifications.webhookUrl === undefined
+          ? config.notifications.webhookUrl
+          : body.notifications.webhookUrl,
+        events: body.notifications.events === undefined
+          ? config.notifications.events
+          : body.notifications.events,
+      })
+    } catch (error) {
+      throw new HttpError(errorMessage(error), 400)
+    }
+  }
 
   const apiTokenInput = readTokenInput(body, 'apiToken')
   const tunnelTokenInput = readTokenInput(body, 'tunnelToken')

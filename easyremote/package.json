@@ -1,6 +1,6 @@
 {
   "name": "easyremote",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Mobile-first remote access for local coding agents, with CodeX and DSH adapters over a shared Cloudflare Tunnel + Access core.",
   "license": "MIT",
   "type": "module",
@@ -15,10 +15,12 @@
     "test": "node --test test/*.test.mjs",
     "test:dsh": "npm --prefix src/adapters/dsh test",
     "build:dsh": "npm --prefix src/adapters/dsh run build",
+    "build:binary": "node scripts/build-binary.mjs",
     "doctor": "node ./bin/easyremote.js doctor"
   },
   "files": [
     "bin",
+    "scripts/build-binary.mjs",
     "src/core",
     "src/runtime",
     "src/harnesses",
@@ -42,5 +44,8 @@
     "cloudflare-access",
     "cloudflare-tunnel",
     "pwa"
-  ]
+  ],
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
 }
