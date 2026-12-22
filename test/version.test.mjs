@@ -179,13 +179,33 @@ test("a plain-text source stays authoritative for show and check", async () => {
   const result = versionCli(directory, "check");
 
   assert.equal(result.status, 1);
-  assert.match(result.stderr, new RegExp(`${project.name}/README\\.md is missing 9\\.9\\.9`));
+  if (readmeProject(project)) {
+    assert.match(result.stderr, new RegExp(`${project.name}/README\\.md is missing 9\\.9\\.9`));
+  } else {
+    assert.match(result.stderr, /versions\.json is stale/);
+  }
 });
 
 async function repositoryWithReleaseNotes() {
   const directory = await cloneRepository();
   const discovered = await discoveredProjects(directory);
-  const project = select(discovered, notesProject, "release notes");
+  let project = discovered.find(notesProject);
+  if (!project) {
+    const name = "samplereleasenotes";
+    const projectDirectory = join(directory, name);
+    await mkdir(projectDirectory);
+    project = {
+      name,
+      config: {
+        title: "SampleReleaseNotes",
+        source: { type: "text", path: "VERSION" },
+        notes: "CHANGELOG.md",
+      },
+    };
+    await writeFile(join(projectDirectory, "version.config.json"), `${JSON.stringify(project.config, null, 2)}\n`);
+    await writeFile(join(projectDirectory, "VERSION"), "1.0.0\n");
+    await writeFile(join(projectDirectory, "CHANGELOG.md"), "# Changelog\n");
+  }
   const notesPath = join(directory, project.name, project.config.notes);
   const existing = await readFile(notesPath, "utf8");
   await writeFile(

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, Mac migration checklists, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -11,7 +11,6 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | --- | --- |
 | [EasyDrop](easydrop/) | `1.6.1` |
 | [EasyNote](easynote/) | `1.7.2` |
-| [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
 <!-- versions:end -->
@@ -38,16 +37,6 @@ A self-hosted Markdown note application for individuals and small teams, with an
 
 See [EasyNote README](easynote/README.en.md) for details.
 
-### [EasyMac](easymac/)
-
-A migration inventory tool that runs on an old Mac to scan installed software and generate a reviewable installation script for a new Mac.
-
-- **Key Capabilities**: Scans Homebrew (Casks and Formulae), Mac App Store apps, standard apps, and web apps; supports search, filtering, and script export via a lightweight local launcher and web UI.
-- **Download**: [EasyMac Latest](https://github.com/chenpey/easy_suite/releases/tag/easymac-latest)
-- **Tech Stack**: AppleScript, Zsh, HTML, CSS, JavaScript.
-
-See [EasyMac README](easymac/README.en.md) for details.
-
 ### [EasyTest](easytest/)
 
 An Excel-driven Python testing framework for APIs and business workflows that compiles XLSX workbooks into deterministic JSON and executes them via CLI, pytest, or Notebook.
@@ -73,7 +62,6 @@ See [EasyGSync README](easygsync/README.md) for details.
 Run project commands inside each project directory:
 
 - **EasyDrop / EasyNote**: Node.js 22+
-- **EasyMac**: macOS 13+ (unzip the release package, run the one-time authorization command from `首次使用.txt` in Terminal, then double-click `EasyMac.app` directly)
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
 - **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
 

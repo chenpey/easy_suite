@@ -702,7 +702,7 @@ easy_suite/
     - `gsync-linux-amd64`
     - `gsync-linux-arm64`
     - `gsync-windows-amd64.exe`
-- **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录，与现有 `release-easymac.yml` 同级）：
+- **`.github/workflows/release-gsync.yml`**（位于 monorepo 根目录）：
   - 触发：`push.tags: ["gsync-v*"]` 与 `workflow_dispatch`
   - `defaults.run.working-directory: easygsync`
   - 步骤：检出 → 安装 Go 1.26+ → `gofmt -l .` + `go vet ./...` + `go test ./...` → `CGO_ENABLED=0` 编译 4 个产物（必须注入 secrets `GSYNC_CLIENT_ID` / `GSYNC_CLIENT_SECRET`，缺失时构建直接失败，避免发布无法登录的二进制）→ `sh -n install.sh` 与 `pwsh` 解析检查 `install.ps1`，并把 `install.sh`（`0755`）、`install.ps1`（`0644`）一并放入 `dist/` → 生成 `SHA256SUMS.txt`（只含二进制）→ 上传 Release 资产。
@@ -1268,7 +1268,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 
 | 编号 | 待裁决事项 | 备选方案 | 推荐默认值 |
 | --- | --- | --- | --- |
-| **D-01** | **`.github/workflows/release-gsync.yml` 文件位置**：GitHub Actions 仅执行仓库根 `.github/workflows/` 下的工作流（monorepo `easy_suite` 已存在 `.github/workflows/release-easymac.yml`），但任务书同时要求不修改 `easygsync/` 之外目录 | A. 施工阶段授权写入 monorepo 根 `.github/workflows/release-gsync.yml`（`working-directory: easygsync`）<br>B. 严格不碰 `easygsync/` 外任何路径，先放 `easygsync/.github/workflows/release-gsync.yml` 并注明需手工迁至仓库根 | **选 A（推荐）**：与 `release-easymac.yml` 一致且开箱生效；施工前由主代理/用户确认写集放行该单一文件 |
+| **D-01** | **`.github/workflows/release-gsync.yml` 文件位置**：GitHub Actions 仅执行仓库根 `.github/workflows/` 下的工作流，但任务书同时要求不修改 `easygsync/` 之外目录 | A. 施工阶段授权写入 monorepo 根 `.github/workflows/release-gsync.yml`（`working-directory: easygsync`）<br>B. 严格不碰 `easygsync/` 外任何路径，先放 `easygsync/.github/workflows/release-gsync.yml` 并注明需手工迁至仓库根 | **选 A（推荐）**：与仓库现有工作流目录一致且开箱生效；施工前由主代理/用户确认写集放行该单一文件 |
 | **D-02** | **依赖精简与增量确认**：不引入 `google.golang.org/api` 与 `golang.org/x/oauth2`（改用标准库 `net/http`），新增引入 `golang.org/x/crypto`（Argon2id）与 `golang.org/x/term`（无回显主密码输入） | A. 采用标准库 HTTP + `x/crypto` + `x/term`<br>B. 强制引入官方 `google.golang.org/api` 与 `golang.org/x/oauth2` | **选 A（推荐）**：大幅降低依赖体量，且标准库 HTTP 是实现分片前脏读中止、`session_uri` 持久化、分片边界优雅退出及物理杜绝 `files.delete` 的最优解 |
 | **D-03** | **小目录 `max_delete_ratio = 0.10` 熔断敏感度**：远端文件数 `R <= 9` 时，删除 1 个文件比例 `> 10%` 会触发熔断 | A. 严格按 `D > max_delete_count \|\| D/R > max_delete_ratio` 保守熔断<br>B. 仅当 `R >= 10` 时才启用比例熔断 | **选 A（推荐）**：忠实执行 spec §4 红线，安全优先；小目录镜像用户可显式调整 `max_delete_ratio` |
 | **D-04** | **凭证覆盖文件名拼写**：spec §3.1 为 `credentials.json`（复数），任务书正文提及 `credential.json`（单数） | A. 仅认 `credentials.json`（对齐 spec §3.1 与 Google Cloud Console 导出名）<br>B. 同时兼容两个文件名 | **选 A（推荐）**：单一契约无歧义，严格以唯一需求源 `spec.md` §3.1 为准 |

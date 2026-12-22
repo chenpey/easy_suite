@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、Mac 迁移清单、表格驱动测试框架和 Google Drive 单向备份工具。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、表格驱动测试框架和 Google Drive 单向备份工具。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -11,7 +11,6 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | --- | --- |
 | [EasyDrop](easydrop/) | `1.6.1` |
 | [EasyNote](easynote/) | `1.7.2` |
-| [EasyMac](easymac/) | `0.4.6` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
 <!-- versions:end -->
@@ -38,16 +37,6 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 详细说明见 [EasyNote README](easynote/README.md)。
 
-### [EasyMac](easymac/)
-
-在旧 Mac 上运行的迁移清单工具，扫描已安装软件并生成可审查、可执行的安装脚本。
-
-- **核心能力**：扫描 Homebrew（Cask 与 Formula）、Mac App Store 与普通应用及网页应用，支持搜索、筛选、导出及新机安装脚本生成。全程本机运行，通过轻量本地启动器与本地网页交互。
-- **下载**：[EasyMac Latest](https://github.com/chenpey/easy_suite/releases/tag/easymac-latest)
-- **技术栈**：AppleScript、Zsh、HTML、CSS、JavaScript。
-
-详细说明见 [EasyMac README](easymac/README.md)。
-
 ### [EasyTest](easytest/)
 
 面向接口与业务流程的 Excel 表格驱动 Python 测试框架，将 XLSX 编译为确定性 JSON 并通过 CLI、pytest 或 Notebook 执行。
@@ -73,7 +62,6 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 各项目命令在对应项目目录内执行：
 
 - **EasyDrop / EasyNote**：Node.js 22+
-- **EasyMac**：macOS 13+（解压发布包后按 `首次使用.txt` 在终端完成首次授权，之后直接双击 `EasyMac.app`）
 - **EasyTest**：Python 3.12 / 3.13，推荐使用 `uv`
 - **EasyGSync**：支持直接下载预编译单文件运行，源码构建需要 Go 1.26+
 
