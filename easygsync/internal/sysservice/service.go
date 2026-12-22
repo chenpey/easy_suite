@@ -316,6 +316,12 @@ func (m *KardianosManager) Install(cfg ServiceConfig) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	// launchd opens its stdout/stderr capture files when the job starts and does
+	// not create their directory. Materialise the logs directory now so a fresh
+	// install can start even when no command has written gsync.log yet.
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "logs"), 0o700); err != nil {
+		return fmt.Errorf("sysservice: create log directory: %w", err)
+	}
 	// Installing over an existing service is the supported upgrade path: replace
 	// the previous registration instead of failing with "Init already exists".
 	if err := m.removeExistingService(); err != nil {
@@ -414,6 +420,10 @@ func (m *KardianosManager) serviceConfig(cfg ServiceConfig) *service.Config {
 			// a bug the operator must see instead of a restart storm.
 			optionKeepAlive: false,
 			optionRestart:   "no",
+			// On macOS a user service writes the launchd stdout/stderr capture to
+			// $HOME by default, which drops gsync.out.log and gsync.err.log next to
+			// the home directory. Keep that capture with the other logs instead.
+			optionLogDirectory: filepath.Join(cfg.DataDir, "logs"),
 		},
 		EnvVars: map[string]string{
 			// Pin the resolved layout: the service manager may start gsync with a
@@ -451,6 +461,9 @@ const (
 	optionUserService = "UserService"
 	optionRunAtLoad   = "RunAtLoad"
 	optionKeepAlive   = "KeepAlive"
+	// optionLogDirectory is where kardianos/service puts the launchd stdout and
+	// stderr capture of a macOS user service; without it that is $HOME.
+	optionLogDirectory = "LogDirectory"
 	// optionRestart is the systemd equivalent of KeepAlive. kardianos/service reads
 	// it only for the systemd backend (whose default is "always") and ignores
 	// KeepAlive there, so both keys have to be set to keep the daemon from being

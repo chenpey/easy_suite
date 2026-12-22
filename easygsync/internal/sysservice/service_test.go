@@ -530,6 +530,63 @@ func TestServiceConfigDoesNotKeepAlive(t *testing.T) {
 	}
 }
 
+// TestServiceConfigKeepsServiceLogsInDataDir covers the launchd log capture
+// directory: kardianos/service defaults a macOS UserService to $HOME, which
+// scatters gsync.out.log and gsync.err.log into the home directory. The config
+// must point it at <DataDir>/logs instead and make sure that directory exists
+// before launchd opens its capture files.
+func TestServiceConfigKeepsServiceLogsInDataDir(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			layout := testLayout(t)
+			manager := NewKardianosManager(goos, &bytes.Buffer{}, &bytes.Buffer{})
+			record := &recorder{fake: &fakeService{}}
+			manager.newService = record.newService
+			manager.platform = &fakeRemover{}
+
+			if err := manager.Install(layout); err != nil {
+				t.Fatalf("Install on %s: %v", goos, err)
+			}
+			want := filepath.Join(layout.DataDir, "logs")
+			if got := record.recorded().Option[optionLogDirectory]; got != want {
+				t.Fatalf("LogDirectory = %v, want %s", got, want)
+			}
+			info, err := os.Stat(want)
+			if err != nil {
+				t.Fatalf("log directory: %v", err)
+			}
+			if !info.IsDir() {
+				t.Fatalf("%s is not a directory", want)
+			}
+		})
+	}
+}
+
+// TestInstallFailsBeforeRegisteringWhenLogDirIsUnavailable covers the same
+// boundary: a path that cannot hold <DataDir>/logs must stop Install before it
+// touches the existing service registration.
+func TestInstallFailsBeforeRegisteringWhenLogDirIsUnavailable(t *testing.T) {
+	layout := testLayout(t)
+	if err := os.MkdirAll(layout.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layout.DataDir, "logs"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeService{}
+	record := &recorder{fake: fake}
+	manager := NewKardianosManager("darwin", &bytes.Buffer{}, &bytes.Buffer{})
+	manager.newService = record.newService
+	manager.platform = &fakeRemover{}
+
+	if err := manager.Install(layout); err == nil {
+		t.Fatal("Install succeeded with a file where the log directory belongs")
+	}
+	if fake.installs != 0 {
+		t.Fatalf("installs = %d, want 0 when the log directory is unavailable", fake.installs)
+	}
+}
+
 // TestInstallRollsBackWhenStartFails covers the half-installed service: a
 // registration that never starts would fail on every boot, so it is undone and
 // the start error is still reported.

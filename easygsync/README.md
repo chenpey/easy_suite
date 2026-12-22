@@ -194,7 +194,8 @@ exclude = ["*.log"]
 
 - 运行与错误日志自动脱敏后同步输出到 `stderr` 与 `<数据目录>/logs/gsync.log`（可通过 `gsync status` 的 `log file:` 行查看精确路径）。
 - 日志采用纯文本格式，支持直接 `tail -f` / `grep` 查看；单文件达到 5 MiB 自动轮转为 `gsync.log.1` ~ `gsync.log.3`（总上限约 20 MiB），Unix 下目录权限 `0700`、日志文件与轮转锁权限 `0600`。
-- 需要详细排障信息时，设置 `GSYNC_LOG_LEVEL=debug` 运行即可；清理历史日志只需删除 `<数据目录>/logs/` 目录。
+- macOS 后台服务的 launchd `stdout` / `stderr` 捕获文件也位于 `<数据目录>/logs/`（`gsync.out.log`、`gsync.err.log`），不参与 `gsync.log` 的轮转；清理日志时请删除文件并保留 `logs/` 目录，launchd 启动服务时需要它存在。
+- 需要详细排障信息时，设置 `GSYNC_LOG_LEVEL=debug` 运行即可；清理历史日志只需删除 `<数据目录>/logs/` 下的日志文件。
 - 若报 `HTTP 403 (accessNotConfigured)`，说明当前 `credentials.json`（或内置凭据）所在的 Google Cloud 项目未启用 **Google Drive API**：按报错消息中的链接在 Cloud Console 启用后等待几分钟重试即可。
 - 仅申请 `drive.file` 权限时，Drive 会以 `404` 拒绝 `GET /files/root`，gsync 会自动回退到 `root` 别名作为 My Drive 根目录锚点（仅能识别由本应用创建的目录与文件）。
 

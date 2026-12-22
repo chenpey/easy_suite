@@ -900,7 +900,7 @@ CREATE TABLE IF NOT EXISTS job_meta (
 | `windows` | `%APPDATA%\gsync` | `%LOCALAPPDATA%\gsync`（空则回退 `%APPDATA%\gsync`） |
 
 - **测试/部署覆盖环境变量**：若设置非空 `GSYNC_CONFIG_DIR` / `GSYNC_DATA_DIR`，优先使用该路径（便于离线测试与容器隔离）。
-- **持久化排障日志**：`<DataDir>/logs/gsync.log`（目录 `0700`、文件与 `gsync.log.lock` `0600`，Unix；Windows 依赖用户私有 `%LOCALAPPDATA%` ACL），按单文件 5 MiB 轮转、最多保留 `gsync.log.1` ~ `.3` 三份；位于 `<DataDir>` 内，受 `config.ValidateWithDirs` 保护，绝不落入 `local_dir` 且不被备份上传。
+- **持久化排障日志**：`<DataDir>/logs/gsync.log`（目录 `0700`、文件与 `gsync.log.lock` `0600`，Unix；Windows 依赖用户私有 `%LOCALAPPDATA%` ACL），按单文件 5 MiB 轮转、最多保留 `gsync.log.1` ~ `.3` 三份；位于 `<DataDir>` 内，受 `config.ValidateWithDirs` 保护，绝不落入 `local_dir` 且不被备份上传。macOS 后台服务的 launchd `stdout`/`stderr` 捕获（`gsync.out.log`、`gsync.err.log`）通过 `LogDirectory` 固定在 `<DataDir>/logs/`，不参与 `gsync.log` 轮转；`service install` 会预先创建该目录供 launchd 启动时打开捕获文件。
 - **`ClientID` / `ClientSecret` 读取优先级**（文件名统一遵循 spec §3.1 为复数 `credentials.json`）：
   1. `<ConfigDir>/credentials.json` 存在时最高优先：支持 Google Cloud Console 下载的标准格式 `{"installed":{"client_id":"...","client_secret":"...","auth_uri":"...","token_uri":"..."}}`，并兼容扁平 JSON `{"client_id":"...","client_secret":"..."}`。
   2. 回退到编译期 `-ldflags` 注入的 `auth.DefaultClientID` / `auth.DefaultClientSecret`。
