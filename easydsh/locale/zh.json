@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "EasyDSH",
-    "description": "EasyDSH 通过 Cloudflare Tunnel + Cloudflare Access 将 DSH Web UI 发布到固定 HTTPS 域名，在 DSH 内完成 Access 身份验证与 owner 会话建立，并托管本机 cloudflared。内置一键配置、ingress 端口自动同步、DSH Credentials 安全存储与专属设置页，使用 easydsh install、easydsh update、easydsh uninstall 三条命令即可完成安装、更新与卸载。"
+    "description": "EasyDSH 通过 Cloudflare Tunnel + Cloudflare Access 将 DSH Web UI 发布到固定 HTTPS 域名，在 DSH 内完成 Access 身份验证与 owner 会话建立，并托管本机 cloudflared。内置一键配置、ingress 端口自动同步、DSH Credentials 安全存储与专属设置页，使用 easydsh install、easydsh update、easydsh uninstall 三条命令即可完成安装、更新与卸载。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }
