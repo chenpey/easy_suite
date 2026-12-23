@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、表格驱动测试框架和 Google Drive 单向备份工具。各项目相互独立，拥有各自的配置与文档。
+Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管 Markdown 笔记、表格驱动测试框架、Google Drive 单向备份工具，以及面向 DeepSeek Harness 的 Cloudflare 远程访问插件。各项目相互独立，拥有各自的配置与文档。
 
 ## 版本
 
@@ -13,6 +13,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 | [EasyNote](easynote/) | `1.7.2` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
+| [EasyDSH](easydsh/) | `0.7.0` |
 <!-- versions:end -->
 
 ## 项目目录
@@ -57,6 +58,16 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 
 详细说明见 [EasyGSync README](easygsync/README.md)。
 
+### [EasyDSH](easydsh/)
+
+独立的 DeepSeek Harness（DSH）远程访问插件，通过 Cloudflare Tunnel + Access 将 DSH Web UI 发布到固定 HTTPS 域名，并在 Host 进程内把 Access 身份校验为 DSH owner 会话。
+
+- **核心能力**：Cloudflare Tunnel/Access/DNS 一键配置与旧 DSH-Remote 资源原位接管、共享 Tunnel ingress 端口自动同步、Access JWT/JWKS 校验与身份允许列表、owner-only 设置页、凭据仅存 DSH Credentials、保存补偿回滚与可取消的 fail-closed 清理。
+- **技术栈**：Node.js 22.19+、DSH `^0.3.0-rc.4`、Cloudflare Tunnel + Access API、本地 `cloudflared`、esbuild 预构建产物。
+- **安装与运行**：在 DSH 的 Plugins → 添加插件中安装 `github:chenpey/easy_suite#main&path:/easydsh`，或执行 `dsh plugin --profile desktop add 'github:chenpey/easy_suite#main&path:/easydsh'`；在 `easydsh` 目录运行 `npm ci --ignore-scripts && npm run check:dist && npm test` 验证。
+
+详细说明见 [EasyDSH README](easydsh/README.md)。
+
 ## 运行环境
 
 各项目命令在对应项目目录内执行：
@@ -64,6 +75,7 @@ Easy Suite 是一个多项目工具集，包含跨设备文件中转、自托管
 - **EasyDrop / EasyNote**：Node.js 22+
 - **EasyTest**：Python 3.12 / 3.13，推荐使用 `uv`
 - **EasyGSync**：支持直接下载预编译单文件运行，源码构建需要 Go 1.26+
+- **EasyDSH**：Node.js 22.19+、DSH `0.3.0-rc.4` 或兼容版本，远程运行时另需本机 `cloudflared`
 
 ## 版本管理
 

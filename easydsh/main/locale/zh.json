@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "EasyDSH 远程访问",
+    "description": "通过 Cloudflare Tunnel + Access 远程访问 DSH。默认关闭；打开本组件可配置、启用或清理远程访问。"
+  }
+}

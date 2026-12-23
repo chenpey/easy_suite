@@ -1,0 +1,11 @@
+# EasyDSH bundle patch. The bare-package row is an inert Host carrier so DSH's
+# client-modules can discover dsh.client and keep the settings page available
+# even when the main plugin fails to activate. The main and admin rows use
+# their own subpath entries and localized component metadata.
+- insert:
+    - id: easydsh-client
+      name: easydsh
+    - id: easydsh
+      name: easydsh/main
+    - id: easydsh-admin
+      name: easydsh/admin

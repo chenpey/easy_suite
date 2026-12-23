@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, table-driven API testing, and one-way Google Drive backups. Each project is independent with its own configuration and documentation.
+Easy Suite is a multi-project repository for cross-device file transfer, self-hosted Markdown notes, table-driven API testing, one-way Google Drive backups, and a Cloudflare remote-access plugin for DeepSeek Harness. Each project is independent with its own configuration and documentation.
 
 ## Versions
 
@@ -13,6 +13,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyNote](easynote/) | `1.7.2` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
+| [EasyDSH](easydsh/) | `0.7.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -57,6 +58,16 @@ A cross-platform (macOS / Linux / Windows) single-binary, one-way read-only Goog
 
 See [EasyGSync README](easygsync/README.md) for details.
 
+### [EasyDSH](easydsh/)
+
+A standalone remote-access plugin for DeepSeek Harness (DSH) that publishes the DSH Web UI at a fixed HTTPS hostname through Cloudflare Tunnel + Access and verifies Access identities as DSH owner sessions inside the Host process.
+
+- **Key Capabilities**: One-click Cloudflare Tunnel/Access/DNS setup with in-place adoption of legacy DSH-Remote resources, automatic shared-tunnel ingress port sync, Access JWT/JWKS verification with an identity allowlist, owner-only settings page, credentials kept in DSH Credentials, compensating save rollback, and cancelable fail-closed cleanup.
+- **Tech Stack**: Node.js 22.19+, DSH `^0.3.0-rc.4`, Cloudflare Tunnel + Access APIs, local `cloudflared`, esbuild-built precommitted artifacts.
+- **Install & Run**: In DSH Plugins → Add plugin install `github:chenpey/easy_suite#main&path:/easydsh`, or run `dsh plugin --profile desktop add 'github:chenpey/easy_suite#main&path:/easydsh'`; verify in the `easydsh` directory with `npm ci --ignore-scripts && npm run check:dist && npm test`.
+
+See [EasyDSH README](easydsh/README.md) for details.
+
 ## Requirements
 
 Run project commands inside each project directory:
@@ -64,6 +75,7 @@ Run project commands inside each project directory:
 - **EasyDrop / EasyNote**: Node.js 22+
 - **EasyTest**: Python 3.12 / 3.13 with `uv`
 - **EasyGSync**: Prebuilt single binaries ready to run, or Go 1.26+ to build from source
+- **EasyDSH**: Node.js 22.19+, DSH `0.3.0-rc.4` or a compatible release, plus local `cloudflared` for remote runtime
 
 ## Version Management
 

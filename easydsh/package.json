@@ -1,0 +1,75 @@
+{
+  "name": "easydsh",
+  "version": "0.7.0",
+  "description": "EasyDSH: expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access, verifying Access JWTs as DSH owner sessions and managing a local cloudflared process.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./main": "./dist/index.js",
+    "./admin": "./dist/admin.js",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./main/locale/*.json": "./main/locale/*.json",
+    "./admin/locale/*.json": "./admin/locale/*.json",
+    "./icon": "./icon.svg",
+    "./main/icon": "./icon.svg",
+    "./admin/icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "dist",
+    "cordis.patch.yml",
+    "locale",
+    "main/locale",
+    "admin/locale",
+    "icon.svg",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenpey/easy_suite.git",
+    "directory": "easydsh"
+  },
+  "homepage": "https://github.com/chenpey/easy_suite/tree/main/easydsh#readme",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "easydsh",
+    "cloudflare",
+    "cloudflare-access",
+    "cloudflare-tunnel",
+    "zero-trust",
+    "remote-access"
+  ],
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.0",
+    "esbuild": "^0.25.0"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "EasyDSH",
+    "description": "Expose the DSH Web UI through Cloudflare Tunnel + Cloudflare Access. Every identity allowed by Access has full owner access. Install: Plugins → Add plugin, paste github:chenpey/easy_suite#main&path:/easydsh and install. After installing, open the plugin detail page, click EasyDSH remote access > under Components, enter a public hostname and API Token, and create or adopt the Access application, Tunnel and DNS in one click. See docs/preparation-guide.md.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

@@ -1,0 +1,45 @@
+name: EasyDSH CI
+
+on:
+  push:
+    paths:
+      - "easydsh/**"
+      - ".github/workflows/easydsh-ci.yml"
+  pull_request:
+    paths:
+      - "easydsh/**"
+      - ".github/workflows/easydsh-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${REPOSITORY}/tarball/${SHA}" \
+            | tar -xz --no-same-owner --strip-components=1 -C "${GITHUB_WORKSPACE}"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19.0"
+          cache: npm
+          cache-dependency-path: easydsh/package-lock.json
+      - name: Install locked toolchain
+        working-directory: easydsh
+        run: npm ci --ignore-scripts
+      - name: Verify prebuilt dist
+        working-directory: easydsh
+        run: npm run check:dist
+      - name: Run test suite
+        working-directory: easydsh
+        run: npm test
