@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
     // plugins.row.config is keyed by "<bundle package name>#<row id>";
     // the row's module specifier (easydsh/main) is not the key.
     const PAGE_KEY = 'easydsh#easydsh'
-    const PREP_URL = 'https://github.com/chenpey/easy_suite/blob/main/easydsh/docs/preparation-guide.md'
+    const PREP_URL = 'https://github.com/chenpey/easy_suite/blob/main/easydsh/README.md'
     const PROTOCOL_ERROR = Symbol('protocol-error')
     const LOAD_TIMEOUT = Symbol('load-timeout')
     const GET_TIMEOUT_CONFIG_MS = 30000
@@ -39,15 +39,15 @@ window.__ModuleLoader__.load({
       clockSkewInvalid: '时钟偏差必须是 0–120 之间的数字。',
       saveFailed: '保存失败',
       sectionGuide: '快速开始',
-      guideIntro: '先在 Cloudflare 准备域名和 API Token（权限见《前置准备手册》），然后：',
+      guideIntro: '先在 Cloudflare 准备域名和 API Token，然后：',
       guideStep1: '「公网主机名」推荐使用 dsh.你的域名，例如 dsh.example.com。留空也可以：Token 只能访问一个 Zone 时，自动配置会使用 dsh.<该 Zone>。',
       guideStep2: '在「一键配置」粘贴 Cloudflare API Token，点「自动配置并启用」。插件会创建或复用 Access 应用与 Allow 策略、Tunnel、路由和 DNS 记录，然后保存并启用。',
       guideStep3: '打开公网主机名，用 Cloudflare Access 登录后即可进入 DSH。',
-      guideLink: '打开《前置准备手册》',
+      guideLink: '打开使用说明',
       sectionAuto: '一键配置',
       autoIntro: '只需公网主机名和 Cloudflare API Token。点一下，插件会在 Cloudflare 创建或复用 Access 应用、Tunnel 与 DNS 记录，并自动保存、启用，无需再点底部的「保存」。',
       apiToken: 'Cloudflare API Token',
-      apiTokenHint: '在 Cloudflare 控制台创建，所需权限见《前置准备手册》。保存或自动配置时存入 DSH Credentials。',
+      apiTokenHint: '在 Cloudflare 控制台创建。保存或自动配置时存入 DSH Credentials。',
       apiTokenPlaceholderEmpty: '粘贴 Cloudflare API Token',
       apiTokenPlaceholderKeep: '已保存；留空则继续使用',
       provision: '自动配置并启用',
@@ -109,15 +109,15 @@ window.__ModuleLoader__.load({
       clockSkewInvalid: 'Clock skew must be a number between 0 and 120.',
       saveFailed: 'Save failed',
       sectionGuide: 'Quick start',
-      guideIntro: 'Prepare a domain and an API token in Cloudflare (permissions in the preparation guide), then:',
+      guideIntro: 'Prepare a domain and an API token in Cloudflare, then:',
       guideStep1: 'Use dsh.your-domain as the Public hostname, for example dsh.example.com. Or leave it empty: when the token can access one zone, setup uses dsh.<that zone>.',
       guideStep2: 'Paste your Cloudflare API Token under One-click setup and press “Configure and enable”. The plugin creates or reuses the Access application and Allow policy, Tunnel, its route and the DNS record, then saves and enables remote access.',
       guideStep3: 'Open the public hostname, sign in through Cloudflare Access, and you are in DSH.',
-      guideLink: 'Open the preparation guide',
+      guideLink: 'Open the usage guide',
       sectionAuto: 'One-click setup',
       autoIntro: 'Only a public hostname and a Cloudflare API Token are needed. One click finds or creates the Access application, Tunnel and DNS record in Cloudflare, then saves and enables the plugin. No extra Save is needed.',
       apiToken: 'Cloudflare API Token',
-      apiTokenHint: 'Create it in the Cloudflare dashboard; required permissions are in the preparation guide. It is stored in DSH Credentials when you save or press “Configure and enable”.',
+      apiTokenHint: 'Create it in the Cloudflare dashboard. It is stored in DSH Credentials when you save or press “Configure and enable”.',
       apiTokenPlaceholderEmpty: 'Paste your Cloudflare API Token',
       apiTokenPlaceholderKeep: 'Saved; leave blank to keep using it',
       provision: 'Configure and enable',

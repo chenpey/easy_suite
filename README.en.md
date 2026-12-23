@@ -13,7 +13,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyNote](easynote/) | `1.7.2` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
-| [EasyDSH](easydsh/) | `0.8.0` |
+| [EasyDSH](easydsh/) | `0.9.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -64,7 +64,7 @@ A standalone remote-access plugin for DeepSeek Harness (DSH) that publishes the 
 
 - **Key Capabilities**: One-click Cloudflare Tunnel/Access/DNS setup, automatic shared-tunnel ingress port sync, Access JWT/JWKS verification and owner sessions, an identity allowlist, a dedicated settings page, secure DSH Credentials storage, precise cloud cleanup, and a packaged `easydsh` install/update/uninstall CLI.
 - **Tech Stack**: Node.js 22.19+, DSH `^0.3.0-rc.4`, Cloudflare Tunnel + Access APIs, local `cloudflared`, esbuild-built precommitted artifacts.
-- **Install & Run**: In DSH Plugins → Add plugin install `github:chenpey/easy_suite#main&path:/easydsh`, or run `dsh plugin --profile desktop add 'github:chenpey/easy_suite#main&path:/easydsh'`; after installation manage it with `dsh plugin --profile desktop exec easydsh install|update|uninstall|--version`; verify in the `easydsh` directory with `npm ci --ignore-scripts && npm run check:dist && npm test`.
+- **Install & Run**: Use the three `easydsh install`, `easydsh update` and `easydsh uninstall` commands to install, update and uninstall; verify in the `easydsh` directory with `npm ci --ignore-scripts && npm run check:dist && npm test`.
 
 See [EasyDSH README](easydsh/README.md) for details.
 
