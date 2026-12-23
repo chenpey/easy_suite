@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "EasyDSH 管理接口",
-    "description": "EasyDSH 配置页使用的 owner-only 设置接口。"
+    "description": "为 EasyDSH 设置页提供专属的 owner-only 配置与管理接口。"
   }
 }

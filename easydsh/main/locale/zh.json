@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "EasyDSH 远程访问",
-    "description": "通过 Cloudflare Tunnel + Access 远程访问 DSH。默认关闭；打开本组件可配置、启用或清理远程访问。"
+    "description": "通过 Cloudflare Tunnel + Access 为 DSH 提供远程访问，支持一键配置、ingress 端口自动同步、Access JWT 身份验证与专属 owner 设置页。打开本组件即可配置并启用远程访问。"
   }
 }

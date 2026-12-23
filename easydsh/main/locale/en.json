@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "EasyDSH remote access",
-    "description": "Cloudflare Tunnel + Access remote access for DSH. Off by default; open this component to configure, enable, or clean up remote access."
+    "description": "Cloudflare Tunnel + Access remote access for DSH with one-click setup, automatic ingress port sync, Access JWT verification and owner-only settings. Open this component to configure and enable remote access."
   }
 }

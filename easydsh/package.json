@@ -1,12 +1,16 @@
 {
   "name": "easydsh",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "EasyDSH: expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access, verifying Access JWTs as DSH owner sessions and managing a local cloudflared process.",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.19.0",
     "dsh": "^0.3.0-rc.4"
+  },
+  "bin": {
+    "easydsh": "./scripts/easydsh.mjs",
+    "easydsh-update": "./scripts/easydsh-update.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -32,7 +36,10 @@
     "docs",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "scripts/easydsh.mjs",
+    "scripts/easydsh-update.mjs",
+    "scripts/lifecycle-core.mjs"
   ],
   "dsh": {
     "bundle": {

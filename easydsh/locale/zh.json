@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "EasyDSH",
-    "description": "通过 Cloudflare Tunnel + Access 远程访问 DSH Web UI；获准的 Access 身份拥有完整 owner 权限。安装：Plugins → 添加插件，粘贴 github:chenpey/easy_suite#main&path:/easydsh 安装。安装后在插件详情页的「包含的组件」中点击 EasyDSH 远程访问 > 进入配置页，填公网主机名和 API Token，一键创建或接管 Access 应用、Tunnel 与 DNS 并启用。准备步骤见 docs/preparation-guide.md。",
+    "description": "EasyDSH 通过 Cloudflare Tunnel + Cloudflare Access 将 DSH Web UI 发布到固定 HTTPS 域名，在 DSH 内完成 Access 身份验证与 owner 会话建立，并托管本机 cloudflared。内置一键配置、ingress 端口自动同步、DSH Credentials 安全存储与专属设置页。安装：Plugins → 添加插件，粘贴 github:chenpey/easy_suite#main&path:/easydsh 安装；随后在插件详情页的「包含的组件」中点击 EasyDSH 远程访问 > 进入设置页，填写公网主机名与 API Token 即可一键启用。准备步骤见 docs/preparation-guide.md。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

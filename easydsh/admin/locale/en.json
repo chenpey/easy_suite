@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "EasyDSH admin",
-    "description": "Owner-only settings API used by the EasyDSH configuration page."
+    "description": "Owner-only settings API that powers the EasyDSH configuration page."
   }
 }

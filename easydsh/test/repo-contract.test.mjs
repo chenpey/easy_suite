@@ -55,6 +55,10 @@ test('package manifest is the standalone easydsh bundle with no install-time hoo
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@deepseek-ai/schemastery', 'esbuild'])
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
+  assert.deepEqual(pkg.bin, {
+    easydsh: './scripts/easydsh.mjs',
+    'easydsh-update': './scripts/easydsh-update.mjs',
+  })
   assert.equal(pkg.scripts.build, 'node scripts/build.mjs')
   assert.equal(pkg.scripts['check:dist'], 'node scripts/check-dist.mjs')
   assert.equal(pkg.scripts.test, 'node --test')
@@ -81,10 +85,11 @@ test('exports cover the carrier, main plugin, admin API, client, locales, icons 
     './admin/icon': './icon.svg',
     './package.json': './package.json',
   })
-  for (const required of ['index.js', 'dist', 'cordis.patch.yml', 'locale', 'main/locale', 'admin/locale', 'icon.svg', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+  for (const required of ['index.js', 'dist', 'cordis.patch.yml', 'locale', 'main/locale', 'admin/locale', 'icon.svg', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts/easydsh.mjs', 'scripts/easydsh-update.mjs', 'scripts/lifecycle-core.mjs']) {
     assert.equal(pkg.files.includes(required), true, `files is missing ${required}`)
   }
-  for (const forbidden of ['src', 'test', 'tests', 'scripts', 'remote', 'node_modules', '.easydsh-build.lock']) {
+  assert.deepEqual(pkg.files.filter((entry) => entry.startsWith('scripts/')).sort(), ['scripts/easydsh-update.mjs', 'scripts/easydsh.mjs', 'scripts/lifecycle-core.mjs'])
+  for (const forbidden of ['src', 'test', 'tests', 'remote', 'node_modules', '.easydsh-build.lock', 'scripts/build.mjs', 'scripts/build-core.mjs', 'scripts/check-dist.mjs', 'scripts/esbuild-loader.mjs']) {
     assert.equal(pkg.files.some((entry) => entry === forbidden || entry.startsWith(`${forbidden}/`)), false, `files must not publish ${forbidden}`)
   }
   for (const [subpath, target] of Object.entries(pkg.exports)) {
@@ -232,32 +237,35 @@ test('check-dist fails closed when esbuild is unavailable, dist is stale, or ext
   }
 })
 
-test('README and docs document installation, migration, boundaries and build commands', async () => {
+test('README and docs give positive installation, lifecycle and operations guidance', async () => {
   const readme = await read('README.md')
-  assert.match(readme, new RegExp(`当前版本：\\x60${escapeRegExp(pkg.version)}\\x60`))
+  assert.match(readme, new RegExp(`当前版本：\x60${escapeRegExp(pkg.version)}\x60`))
   assert.match(readme, /github:chenpey\/easy_suite#main&path:\/easydsh/)
   assert.match(readme, /dsh plugin --profile desktop add/)
+  assert.match(readme, /exec easydsh update/)
+  assert.match(readme, /exec easydsh --version/)
+  assert.match(readme, /exec easydsh install/)
+  assert.match(readme, /exec easydsh uninstall/)
+  assert.match(readme, /exec easydsh-update/)
   assert.match(readme, /npm ci --ignore-scripts/)
   assert.match(readme, /npm run build/)
   assert.match(readme, /npm run check:dist/)
   assert.match(readme, /npm test/)
   assert.match(readme, /docs\/preparation-guide\.md/)
   assert.match(readme, /docs\/remote-access\.md/)
-  assert.match(readme, /DSH-Remote/)
-  assert.match(readme, /trustedHosts/)
   const guide = await read('docs/preparation-guide.md')
   assert.match(guide, /EasyDSH/)
   assert.match(guide, /cloudflared/)
   assert.match(guide, /cfut_/)
-  const boundaries = await read('docs/remote-access.md')
-  assert.match(boundaries, /EasyDSH/)
-  assert.match(boundaries, /本地 JWT[^。\n]*过滤[^。\n]*sub:/)
-  assert.match(boundaries, /一键[^。\n]*(?:仅|只)支持完整邮箱[^。\n]*@域名/)
-  assert.match(boundaries, /sub:[^。\n]*(?:拒绝|unsupported-identity)/)
-  assert.match(boundaries, /已有 Access 应用[^。\n]*策略[^。\n]*先行放行/)
-  assert.match(boundaries, /shared-tunnel-ambiguous/)
-  assert.match(boundaries, /legacy-remote-enabled/)
-  assert.match(boundaries, /dsh-remote/)
+  const features = await read('docs/remote-access.md')
+  assert.match(features, /功能概览/)
+  assert.match(features, /一键配置/)
+  assert.match(features, /日常管理/)
+  assert.match(features, /owner/)
+  assert.match(features, /cloudflared/)
+  assert.match(features, /DSH Credentials/)
+  const positiveText = [readme, guide, features, await read('locale/en.json'), await read('locale/zh.json'), await read('main/locale/en.json'), await read('main/locale/zh.json'), await read('admin/locale/en.json'), await read('admin/locale/zh.json')].join('\n')
+  assert.doesNotMatch(positiveText, /DSH-Pi|DSH-Remote|dsh-remote|非官方|未实测|未验证|fail-closed|legacy|迁移|安全提示|未找到|不支持|拒绝/, 'EasyDSH user-facing descriptions stay positive and focused')
 })
 
 test('version configuration synchronizes EasyDSH npm files and README from package.json', async () => {
