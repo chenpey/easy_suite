@@ -1,105 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="8" y1="4" x2="54" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5CB3FF"/>
-      <stop offset="30%" stop-color="#1F6DFF"/>
-      <stop offset="66%" stop-color="#0B3BBE"/>
-      <stop offset="100%" stop-color="#04164F"/>
+    <linearGradient id="termFill" x1="12" y1="22" x2="40" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6BB9FF"/>
+      <stop offset="48%" stop-color="#2F7BFF"/>
+      <stop offset="100%" stop-color="#1B4FDF"/>
     </linearGradient>
-    <radialGradient id="sheen" cx="17" cy="9" r="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    <linearGradient id="waveFill" x1="42" y1="10" x2="57" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DC6FF"/>
+      <stop offset="48%" stop-color="#2F7BFF"/>
+      <stop offset="100%" stop-color="#1B4FDF"/>
+    </linearGradient>
+    <linearGradient id="headTint" x1="8" y1="25" x2="36" y2="25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.20"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="warmGlow" cx="44.5" cy="21.5" r="19" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF9F0A" stop-opacity="0.30"/>
-      <stop offset="48%" stop-color="#FF8A00" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="#FF8A00" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="waveHalo" cx="44" cy="22.5" r="10" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF9F0A" stop-opacity="0.22"/>
-      <stop offset="55%" stop-color="#FF9F0A" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#FF9F0A" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="bottomShade" x1="32" y1="30" x2="32" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#00113D" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#00113D" stop-opacity="0.45"/>
     </linearGradient>
-    <linearGradient id="rim" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
-      <stop offset="42%" stop-color="#FFFFFF" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    <linearGradient id="hairline" x1="8" y1="30.3" x2="35.5" y2="30.3" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="card" x1="14" y1="21" x2="44" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E8F0FF"/>
-    </linearGradient>
-    <linearGradient id="header" x1="29" y1="20.5" x2="29" y2="29.5" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D6E6FF"/>
-      <stop offset="100%" stop-color="#F1F6FF"/>
-    </linearGradient>
-    <linearGradient id="cardRim" x1="29" y1="20.5" x2="29" y2="53.5" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.25"/>
-    </linearGradient>
-    <linearGradient id="prompt" x1="17" y1="36" x2="35" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1E66F5"/>
-      <stop offset="100%" stop-color="#0A2E9C"/>
-    </linearGradient>
-    <linearGradient id="wave" x1="43" y1="9" x2="59" y2="28" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFD28C"/>
-      <stop offset="38%" stop-color="#FF9F0A"/>
-      <stop offset="100%" stop-color="#F0560A"/>
-    </linearGradient>
-    <clipPath id="squircleClip"><path d="M62 32 C62 37.2 61.92 44.2 61.77 47.6 C61.61 51.01 61.38 51.08 61.06 52.43 C60.75 53.78 60.36 54.77 59.87 55.71 C59.37 56.66 58.81 57.42 58.12 58.12 C57.42 58.81 56.66 59.37 55.71 59.87 C54.77 60.36 53.78 60.75 52.43 61.06 C51.08 61.38 51.01 61.61 47.6 61.77 C44.2 61.92 37.2 62 32 62 C26.8 62 19.8 61.92 16.4 61.77 C12.99 61.61 12.92 61.38 11.57 61.06 C10.22 60.75 9.23 60.36 8.29 59.87 C7.34 59.37 6.58 58.81 5.88 58.12 C5.19 57.42 4.63 56.66 4.13 55.71 C3.64 54.77 3.25 53.78 2.94 52.43 C2.62 51.08 2.39 51.01 2.23 47.6 C2.08 44.2 2 37.2 2 32 C2 26.8 2.08 19.8 2.23 16.4 C2.39 12.99 2.62 12.92 2.94 11.57 C3.25 10.22 3.64 9.23 4.13 8.29 C4.63 7.34 5.19 6.58 5.88 5.88 C6.58 5.19 7.34 4.63 8.29 4.13 C9.23 3.64 10.22 3.25 11.57 2.94 C12.92 2.62 12.99 2.39 16.4 2.23 C19.8 2.08 26.8 2 32 2 C37.2 2 44.2 2.08 47.6 2.23 C51.01 2.39 51.08 2.62 52.43 2.94 C53.78 3.25 54.77 3.64 55.71 4.13 C56.66 4.63 57.42 5.19 58.12 5.88 C58.81 6.58 59.37 7.34 59.87 8.29 C60.36 9.23 60.75 10.22 61.06 11.57 C61.38 12.92 61.61 12.99 61.77 16.4 C61.92 19.8 62 26.8 62 32 Z"/></clipPath>
-    <clipPath id="cardClip"><rect x="9.5" y="20.5" width="39" height="33" rx="9"/></clipPath>
-    <filter id="cardShadow" x="-35%" y="-35%" width="170%" height="180%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="1.6" result="blur"/>
-      <feOffset in="blur" dx="0" dy="1.5" result="offset"/>
-      <feFlood flood-color="#00133F" flood-opacity="0.34" result="color"/>
-      <feComposite in="color" in2="offset" operator="in" result="shadow"/>
-      <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="waveShadow" x="-40%" y="-40%" width="180%" height="190%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="0.7" result="blur"/>
-      <feOffset in="blur" dx="0" dy="0.7" result="offset"/>
-      <feFlood flood-color="#5A2100" flood-opacity="0.28" result="color"/>
-      <feComposite in="color" in2="offset" operator="in" result="shadow"/>
-      <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
   </defs>
 
-  <!-- App squircle -->
-  <g clip-path="url(#squircleClip)">
-    <path d="M62 32 C62 37.2 61.92 44.2 61.77 47.6 C61.61 51.01 61.38 51.08 61.06 52.43 C60.75 53.78 60.36 54.77 59.87 55.71 C59.37 56.66 58.81 57.42 58.12 58.12 C57.42 58.81 56.66 59.37 55.71 59.87 C54.77 60.36 53.78 60.75 52.43 61.06 C51.08 61.38 51.01 61.61 47.6 61.77 C44.2 61.92 37.2 62 32 62 C26.8 62 19.8 61.92 16.4 61.77 C12.99 61.61 12.92 61.38 11.57 61.06 C10.22 60.75 9.23 60.36 8.29 59.87 C7.34 59.37 6.58 58.81 5.88 58.12 C5.19 57.42 4.63 56.66 4.13 55.71 C3.64 54.77 3.25 53.78 2.94 52.43 C2.62 51.08 2.39 51.01 2.23 47.6 C2.08 44.2 2 37.2 2 32 C2 26.8 2.08 19.8 2.23 16.4 C2.39 12.99 2.62 12.92 2.94 11.57 C3.25 10.22 3.64 9.23 4.13 8.29 C4.63 7.34 5.19 6.58 5.88 5.88 C6.58 5.19 7.34 4.63 8.29 4.13 C9.23 3.64 10.22 3.25 11.57 2.94 C12.92 2.62 12.99 2.39 16.4 2.23 C19.8 2.08 26.8 2 32 2 C37.2 2 44.2 2.08 47.6 2.23 C51.01 2.39 51.08 2.62 52.43 2.94 C53.78 3.25 54.77 3.64 55.71 4.13 C56.66 4.63 57.42 5.19 58.12 5.88 C58.81 6.58 59.37 7.34 59.87 8.29 C60.36 9.23 60.75 10.22 61.06 11.57 C61.38 12.92 61.61 12.99 61.77 16.4 C61.92 19.8 62 26.8 62 32 Z" fill="url(#bg)"/>
-    <circle cx="17" cy="9" r="30" fill="url(#sheen)"/>
-    <circle cx="44.5" cy="21.5" r="19" fill="url(#warmGlow)"/>
-    <rect x="0" y="30" width="64" height="34" fill="url(#bottomShade)"/>
-  </g>
-  <path d="M62 32 C62 37.2 61.92 44.2 61.77 47.6 C61.61 51.01 61.38 51.08 61.06 52.43 C60.75 53.78 60.36 54.77 59.87 55.71 C59.37 56.66 58.81 57.42 58.12 58.12 C57.42 58.81 56.66 59.37 55.71 59.87 C54.77 60.36 53.78 60.75 52.43 61.06 C51.08 61.38 51.01 61.61 47.6 61.77 C44.2 61.92 37.2 62 32 62 C26.8 62 19.8 61.92 16.4 61.77 C12.99 61.61 12.92 61.38 11.57 61.06 C10.22 60.75 9.23 60.36 8.29 59.87 C7.34 59.37 6.58 58.81 5.88 58.12 C5.19 57.42 4.63 56.66 4.13 55.71 C3.64 54.77 3.25 53.78 2.94 52.43 C2.62 51.08 2.39 51.01 2.23 47.6 C2.08 44.2 2 37.2 2 32 C2 26.8 2.08 19.8 2.23 16.4 C2.39 12.99 2.62 12.92 2.94 11.57 C3.25 10.22 3.64 9.23 4.13 8.29 C4.63 7.34 5.19 6.58 5.88 5.88 C6.58 5.19 7.34 4.63 8.29 4.13 C9.23 3.64 10.22 3.25 11.57 2.94 C12.92 2.62 12.99 2.39 16.4 2.23 C19.8 2.08 26.8 2 32 2 C37.2 2 44.2 2.08 47.6 2.23 C51.01 2.39 51.08 2.62 52.43 2.94 C53.78 3.25 54.77 3.64 55.71 4.13 C56.66 4.63 57.42 5.19 58.12 5.88 C58.81 6.58 59.37 7.34 59.87 8.29 C60.36 9.23 60.75 10.22 61.06 11.57 C61.38 12.92 61.61 12.99 61.77 16.4 C61.92 19.8 62 26.8 62 32 Z" fill="none" stroke="#00143F" stroke-opacity="0.35" stroke-width="0.8"/>
-  <path d="M62 32 C62 37.2 61.92 44.2 61.77 47.6 C61.61 51.01 61.38 51.08 61.06 52.43 C60.75 53.78 60.36 54.77 59.87 55.71 C59.37 56.66 58.81 57.42 58.12 58.12 C57.42 58.81 56.66 59.37 55.71 59.87 C54.77 60.36 53.78 60.75 52.43 61.06 C51.08 61.38 51.01 61.61 47.6 61.77 C44.2 61.92 37.2 62 32 62 C26.8 62 19.8 61.92 16.4 61.77 C12.99 61.61 12.92 61.38 11.57 61.06 C10.22 60.75 9.23 60.36 8.29 59.87 C7.34 59.37 6.58 58.81 5.88 58.12 C5.19 57.42 4.63 56.66 4.13 55.71 C3.64 54.77 3.25 53.78 2.94 52.43 C2.62 51.08 2.39 51.01 2.23 47.6 C2.08 44.2 2 37.2 2 32 C2 26.8 2.08 19.8 2.23 16.4 C2.39 12.99 2.62 12.92 2.94 11.57 C3.25 10.22 3.64 9.23 4.13 8.29 C4.63 7.34 5.19 6.58 5.88 5.88 C6.58 5.19 7.34 4.63 8.29 4.13 C9.23 3.64 10.22 3.25 11.57 2.94 C12.92 2.62 12.99 2.39 16.4 2.23 C19.8 2.08 26.8 2 32 2 C37.2 2 44.2 2.08 47.6 2.23 C51.01 2.39 51.08 2.62 52.43 2.94 C53.78 3.25 54.77 3.64 55.71 4.13 C56.66 4.63 57.42 5.19 58.12 5.88 C58.81 6.58 59.37 7.34 59.87 8.29 C60.36 9.23 60.75 10.22 61.06 11.57 C61.38 12.92 61.61 12.99 61.77 16.4 C61.92 19.8 62 26.8 62 32 Z" fill="none" stroke="url(#rim)" stroke-width="1"/>
-
-  <!-- DSH terminal window -->
-  <g filter="url(#cardShadow)">
-    <rect x="9.5" y="20.5" width="39" height="33" rx="9" fill="url(#card)"/>
-    <g clip-path="url(#cardClip)">
-      <rect x="9.5" y="20.5" width="39" height="9" fill="url(#header)"/>
-      <path d="M9.5 29.5 H48.5" stroke="#9FBCEB" stroke-opacity="0.45" stroke-width="0.7"/>
-      <circle cx="15.5" cy="25" r="1.55" fill="#FF5F57"/>
-      <circle cx="19.6" cy="25" r="1.55" fill="#FEBC2E"/>
-      <circle cx="23.7" cy="25" r="1.55" fill="#28C840"/>
-    </g>
-    <rect x="9.5" y="20.5" width="39" height="33" rx="9" fill="none" stroke="url(#cardRim)" stroke-width="0.9"/>
+  <g transform="translate(32 32) scale(1.06) translate(-32.58 -30.83)">
+    <!-- terminal window glyph with a circular corner cut for the signal waves -->
+    <path d="M15.5 21 H34.66 A7.9 7.9 0 0 0 44 30.71 V46 A7.5 7.5 0 0 1 36.5 53.5 H15.5 A7.5 7.5 0 0 1 8 46 V28.5 A7.5 7.5 0 0 1 15.5 21 Z" fill="url(#termFill)"/>
+    <path d="M8 28.5C8 24.36 11.36 21 15.5 21H36V30.5H8V28.5Z" fill="url(#headTint)"/>
+    <path d="M8 30.3H35.5" stroke="url(#hairline)" stroke-width="0.8"/>
+    <circle cx="14.9" cy="25.6" r="1.5" fill="#FFFFFF" fill-opacity="0.95"/>
+    <circle cx="18.9" cy="25.6" r="1.5" fill="#FFFFFF" fill-opacity="0.95"/>
+    <circle cx="22.9" cy="25.6" r="1.5" fill="#FFFFFF" fill-opacity="0.95"/>
     <!-- >_ prompt -->
-    <path d="M17.0 36.6 L23.4 41.5 L17.0 46.4" stroke="url(#prompt)" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M26.2 46.4 H35.0" stroke="url(#prompt)" stroke-width="3.3" stroke-linecap="round"/>
-  </g>
+    <path d="M16.4 36.6 L22.8 41.5 L16.4 46.4" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M25.6 46.4 H34.2" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M15.5 21 H34.66 A7.9 7.9 0 0 0 44 30.71 V46 A7.5 7.5 0 0 1 36.5 53.5 H15.5 A7.5 7.5 0 0 1 8 46 V28.5 A7.5 7.5 0 0 1 15.5 21 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="0.9"/>
 
-  <!-- Cloudflare orange remote signal waves -->
-  <circle cx="44" cy="22.5" r="10" fill="url(#waveHalo)"/>
-  <g filter="url(#waveShadow)">
-    <circle cx="43.8" cy="23.5" r="3.3" fill="url(#wave)"/>
-    <path d="M43.8 14.7 A8.8 8.8 0 0 1 52.6 23.5" stroke="url(#wave)" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M43.8 9.2 A14.3 14.3 0 0 1 58.1 23.5" stroke="url(#wave)" stroke-width="3.2" stroke-linecap="round"/>
+    <!-- remote signal waves -->
+    <circle cx="42.3" cy="23" r="3.1" fill="url(#waveFill)"/>
+    <path d="M42.3 14.4 A8.6 8.6 0 0 1 50.9 23" stroke="url(#waveFill)" stroke-width="3.3" stroke-linecap="round"/>
+    <path d="M42.3 9.8 A13.2 13.2 0 0 1 55.5 23" stroke="url(#waveFill)" stroke-width="3.3" stroke-linecap="round"/>
   </g>
 </svg>
