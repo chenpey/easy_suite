@@ -1,6 +1,6 @@
 {
   "name": "easydsh",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "description": "EasyDSH: expose the DSH Web UI through Cloudflare Tunnel and Cloudflare Access, verifying Access JWTs as DSH owner sessions and managing a local cloudflared process.",
   "license": "MIT",
   "type": "module",

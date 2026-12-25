@@ -1,6 +1,6 @@
 # EasyDSH 远程访问
 
-当前版本：`0.10.3`
+当前版本：`0.10.4`
 
 EasyDSH 是一个独立的 DeepSeek Harness（DSH）插件：通过 **Cloudflare Tunnel + Cloudflare Access** 把本机 DSH Web UI 发布到固定 HTTPS 域名。浏览器经 Access 登录后，插件在 DSH 进程内校验身份并签发 `owner` 会话，同时托管本机 `cloudflared`，让手机、平板或其他电脑都能方便、稳定地访问自己的 DSH。
 
@@ -44,7 +44,7 @@ dsh plugin --profile desktop exec easydsh-uninstall --apply
 
 先按 [前置准备手册](docs/preparation-guide.md) 准备 Cloudflare 托管域名、最小权限 User API Token 与本机 `cloudflared`。随后在 **Plugins → EasyDSH → 包含的组件** 中点击 **EasyDSH 远程访问 >** 打开设置页，填写公网主机名与 Cloudflare API Token，点击 **自动配置并启用**。
 
-![EasyDSH 配置入口：在 EasyDSH 插件详情页的「包含的组件」中点击 EasyDSH 远程访问 > 进入设置页](docs/preview-config.svg)
+![EasyDSH 配置入口：在 EasyDSH 插件详情页的「包含的组件」中点击 EasyDSH 远程访问 > 进入设置页](docs/config-entry.svg)
 
 一键配置会自动完成 Zero Trust 团队域读取、Access 应用与 Allow 策略配置、共享 Tunnel 与 ingress 配置、CNAME 配置、`connection.trustedHosts` 更新以及插件保存启用。成功后即可打开公网主机名，经 Cloudflare Access 登录进入 DSH。
 

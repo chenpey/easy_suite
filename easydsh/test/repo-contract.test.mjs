@@ -168,7 +168,7 @@ test('root, main and admin display metadata, configuration preview and icon are 
     assert.equal(bundle.title, 'EasyDSH')
     assert.ok(bundle.description.trim().length > 0)
     assert.equal(bundle.detail, language === 'zh' ? 'docs/DETAIL.zh.md' : 'docs/DETAIL.en.md')
-    assert.match(await read(bundle.detail), /preview-config/)
+    assert.match(await read(bundle.detail), /config-entry/)
     assert.equal(/DSH-Pi|DSH-Remote|dsh-remote|非官方|未实测|未验证|fail-closed|legacy|迁移|安全提示/.test(bundle.description), false)
     assert.match(bundle.description, /easydsh-update/)
     assert.match(bundle.description, /easydsh-uninstall/)
@@ -188,7 +188,7 @@ test('root, main and admin display metadata, configuration preview and icon are 
   const iconStat = await stat(iconPath)
   assert.ok(iconStat.size > 0 && iconStat.size <= 256 * 1024)
   assert.match(icon.toString('utf8'), /^<svg[^>]+viewBox="0 0 64 64"/)
-  for (const preview of ['docs/preview-config.svg', 'docs/preview-config.en.svg']) {
+  for (const preview of ['docs/config-entry.svg', 'docs/config-entry.en.svg']) {
     assert.match(await read(preview), /<svg[^>]+width="\d+"/)
     assert.ok((await stat(join(root, preview))).size > 0)
   }
@@ -287,7 +287,7 @@ test('README exposes only three lifecycle commands while keeping positive config
   assert.match(readme, /日常管理/)
   assert.match(readme, /docs\/preparation-guide\.md/)
   assert.match(readme, /docs\/remote-access\.md/)
-  assert.match(readme, /docs\/preview-config\.svg/)
+  assert.match(readme, /docs\/config-entry\.svg/)
   assert.match(readme, /npm ci --ignore-scripts/)
   assert.match(readme, /npm run build/)
   assert.match(readme, /npm run check:dist/)
