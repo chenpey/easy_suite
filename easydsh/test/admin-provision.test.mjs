@@ -691,7 +691,7 @@ test('cleanupFromUi maps aborted cloud failures to non-partial 503 without local
 
 test('provisionFromUi preserves existing cloud error mappings', async () => {
   const owner = { principal: { kind: 'owner' } }
-  for (const [code, statusCode] of [['unsupported-identity', 400], ['access-policy-mismatch', 409], ['shared-tunnel-ambiguous', 409], ['permission', 502]]) {
+  for (const [code, statusCode] of [['unsupported-identity', 400], ['access-policy-mismatch', 409], ['permission', 502]]) {
     const proxied = await loadAdminWithCloudflareFailure('provision', code)
     const h = makeHarness()
     h.credentials.set(TUNNEL_TOKEN_REF, 'old-tunnel-token')
@@ -1365,72 +1365,4 @@ test('provision keeps missing-entry and remote-save guards ahead of any credenti
     (error) => error.statusCode === 404 && error.code === 'missing-entry',
   )
   assert.equal(cloudCalls, 0)
-})
-
-test('cleanupFromUi fails closed on ambiguous shared tunnels and keeps the saved API token for retry', async () => {
-  const h = makeHarness()
-  const tunnelToken = 'cleanup-dual-tunnel-token'
-  const apiToken = 'cleanup-dual-stored-api-token'
-  const pastedApiToken = 'cleanup-dual-pasted-api-token'
-  h.credentials.set(TUNNEL_TOKEN_REF, tunnelToken)
-  h.credentials.set(CLOUDFLARE_API_TOKEN_REF, apiToken)
-  saveEnabledConfig(h)
-  const { fetchImpl, calls } = makeCleanupFetch({ tunnels: [
-    { id: 'tunnel-new', name: 'easydsh', config_src: 'cloudflare' },
-    { id: 'tunnel-old', name: 'dsh-remote', config_src: 'cloudflare' },
-  ] })
-  const result = await cleanupFromUi(
-    h.ctx,
-    { host: '127.0.0.1:3080' },
-    { deleteCloudflareResources: true, hostname: HOST, apiToken: pastedApiToken },
-    { fetchImpl },
-  )
-  assert.equal(result.ok, true)
-  assert.equal(result.config.enabled, false)
-  assert.equal(result.cleanup.cloudResourcesDeleted, false)
-  assert.equal(result.cleanup.accessAppDeleted, false)
-  assert.equal(result.cleanup.ingressRemoved, false)
-  assert.equal(result.cleanup.dnsRecordsDeleted, 0)
-  assert.equal(result.cleanup.tunnelKept, true)
-  assert.equal(result.cleanup.errors.length, 1)
-  assert.match(result.cleanup.errors[0], /多个 EasyDSH 共享 Tunnel/)
-  assert.equal(calls.some((call) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(call.method)), false)
-  assert.equal(h.credentials.has(TUNNEL_TOKEN_REF), false)
-  assert.equal(h.credentials.get(CLOUDFLARE_API_TOKEN_REF), apiToken)
-})
-
-test('cleanupFromUi reports partial-cleanup without claiming deletion when ambiguous tunnels coincide with a local save failure', async () => {
-  const h = makeHarness()
-  const tunnelToken = 'cleanup-partial-dual-tunnel-token'
-  const apiToken = 'cleanup-partial-dual-api-token'
-  const pastedApiToken = 'cleanup-partial-dual-pasted-token'
-  h.credentials.set(TUNNEL_TOKEN_REF, tunnelToken)
-  h.credentials.set(CLOUDFLARE_API_TOKEN_REF, apiToken)
-  saveEnabledConfig(h)
-  h.ctx.configEditor.editRow = async () => { throw new Error('disk write failed during ambiguity cleanup') }
-  const { fetchImpl, calls } = makeCleanupFetch({ tunnels: [
-    { id: 'tunnel-new', name: 'easydsh', config_src: 'cloudflare' },
-    { id: 'tunnel-old', name: 'dsh-remote', config_src: 'cloudflare' },
-  ] })
-  await assert.rejects(
-    cleanupFromUi(
-      h.ctx,
-      { host: '127.0.0.1:3080' },
-      { deleteCloudflareResources: true, hostname: HOST, apiToken: pastedApiToken },
-      { fetchImpl },
-    ),
-    (error) => {
-      if (error.statusCode !== 500 || error.code !== 'partial-cleanup' || error.partial !== true) return false
-      const cloudDetail = error.partialDetails?.find((detail) => detail.startsWith('cloudflare:'))
-      return Array.isArray(error.partialDetails) && error.partialDetails.length === 2
-        && cloudDetail !== undefined
-        && cloudDetail.includes('未确认删除任何云端资源')
-        && !cloudDetail.includes('云端资源已删除')
-        && error.message.includes('未确认删除任何云端资源')
-        && !error.message.includes('云端资源已删除')
-    },
-  )
-  assert.equal(calls.some((call) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(call.method)), false)
-  assert.equal(h.credentials.get(TUNNEL_TOKEN_REF), tunnelToken)
-  assert.equal(h.credentials.get(CLOUDFLARE_API_TOKEN_REF), apiToken)
 })

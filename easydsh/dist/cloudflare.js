@@ -107,9 +107,7 @@ var PROVISION_TIMEOUT_MS = 3e5;
 var CLEANUP_TIMEOUT_MS = 18e4;
 var INGRESS_SYNC_TIMEOUT_MS = 18e4;
 var DISPLAY_NAME = "EasyDSH";
-var LEGACY_DISPLAY_NAMES = Object.freeze(["DSH-Remote"]);
 var SHARED_TUNNEL_NAME = "easydsh";
-var LEGACY_SHARED_TUNNEL_NAMES = Object.freeze(["dsh-remote"]);
 var PAGE_SIZE = 100;
 var MAX_PAGES = 20;
 var ACCESS_SESSION_DURATION = "720h";
@@ -714,11 +712,8 @@ function checkSingleHostDestination(app, hostname) {
   if (domainHost !== hostname) return "multi-destination";
   return "ok";
 }
-function managedDisplayNames(displayName) {
-  return [.../* @__PURE__ */ new Set([displayName, ...LEGACY_DISPLAY_NAMES])];
-}
 function isManagedAccessAppSignature(app, hostname, displayName) {
-  return app?.type === "self_hosted" && typeof app?.name === "string" && managedDisplayNames(displayName).some((name) => app.name === `${name} ${hostname}`) && checkSingleHostDestination(app, hostname) === "ok";
+  return app?.type === "self_hosted" && typeof app?.name === "string" && app.name === `${displayName} ${hostname}` && checkSingleHostDestination(app, hostname) === "ok";
 }
 function accessIncludeRules(identities) {
   const rules = [];
@@ -795,7 +790,7 @@ function isManagedAccessPolicy(policy, displayName) {
   }
   if (policy.decision !== "allow") return false;
   if (policy.reusable !== void 0 && policy.reusable !== false) return false;
-  if (!managedDisplayNames(displayName).some((name) => policy.name === `${name} allow`)) return false;
+  if (policy.name !== `${displayName} allow`) return false;
   if (!isEmptyOrAbsentList(policy.require) || !isEmptyOrAbsentList(policy.exclude)) return false;
   if (!Array.isArray(policy.include) || policy.include.length === 0) return false;
   return policy.include.every(isRecognizableAccessRule);
@@ -804,20 +799,8 @@ function tunnelNameFor() {
   return SHARED_TUNNEL_NAME;
 }
 async function resolveSharedTunnel(api, accountId) {
-  const names = [SHARED_TUNNEL_NAME, ...LEGACY_SHARED_TUNNEL_NAMES];
-  const settled = await Promise.allSettled(names.map((name) => api.findTunnel(accountId, name)));
-  const rejected = settled.filter((entry) => entry.status === "rejected");
-  const aborted = rejected.find((entry) => entry.reason instanceof CloudflareApiError && entry.reason.code === "aborted");
-  if (aborted !== void 0) throw aborted.reason;
-  if (rejected.length > 0) throw rejected[0].reason;
-  const found = names.map((name, index) => ({ name, tunnel: settled[index].value })).filter((entry) => entry.tunnel !== void 0);
-  if (found.length > 1) {
-    throw new CloudflareApiError(
-      `\u68C0\u6D4B\u5230\u591A\u4E2A EasyDSH \u5171\u4EAB Tunnel\uFF08${found.map((entry) => entry.name).join("\u3001")}\uFF09\u3002\u4E3A\u907F\u514D\u5199\u9519 Tunnel \u6216\u6F0F\u6E05\u7406\uFF0C\u672C\u6B21\u672A\u4FEE\u6539\u4EFB\u4F55 Cloudflare \u8D44\u6E90\uFF1B\u8BF7\u5728 Cloudflare \u63A7\u5236\u53F0\u786E\u8BA4\u5E76\u53EA\u4FDD\u7559\u4E00\u4E2A\u5171\u4EAB Tunnel \u540E\u91CD\u8BD5\u3002`,
-      { code: "shared-tunnel-ambiguous" }
-    );
-  }
-  return found[0];
+  const tunnel = await api.findTunnel(accountId, SHARED_TUNNEL_NAME);
+  return tunnel === void 0 ? void 0 : { name: SHARED_TUNNEL_NAME, tunnel };
 }
 function withPublishedApplication(current, hostname, service) {
   const config = current !== null && typeof current === "object" && !Array.isArray(current) ? current : {};
@@ -1201,8 +1184,6 @@ export {
   DEFAULT_CLOUDFLARE_API_BASE,
   DISPLAY_NAME,
   INGRESS_SYNC_TIMEOUT_MS,
-  LEGACY_DISPLAY_NAMES,
-  LEGACY_SHARED_TUNNEL_NAMES,
   SHARED_TUNNEL_NAME,
   accessIncludeRules,
   cleanupCloudflare,

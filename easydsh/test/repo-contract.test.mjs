@@ -211,6 +211,8 @@ test('dist artifacts match src, carry the EasyDSH banner and never contain stale
   assert.equal(bundle.includes('easydsh: lifecycle'), true)
   assert.equal(bundle.includes('DSH-Pi'), false)
   assert.equal(bundle.includes('dsh-pi'), false)
+  assert.equal(bundle.includes('DSH-Remote'), false)
+  assert.equal(bundle.includes('dsh-remote'), false)
   const admin = await read('dist/admin.js')
   assert.match(admin, /^\/\* easydsh \| MIT \*\//)
   assert.equal(admin.includes('EasyDSH'), true)
@@ -218,6 +220,8 @@ test('dist artifacts match src, carry the EasyDSH banner and never contain stale
   assert.equal(admin.includes('DSH-Pi'), false)
   assert.equal(admin.includes('dsh-pi'), false)
   assert.equal(admin.includes('legacy-remote-enabled'), false)
+  assert.equal(admin.includes('DSH-Remote'), false)
+  assert.equal(admin.includes('dsh-remote'), false)
   const client = await read('dist/client.js')
   assert.match(client, /__ModuleLoader__\.load\(\{\s*id: 'easydsh'/)
   assert.equal(client, await read('src/client.js'))
@@ -225,23 +229,17 @@ test('dist artifacts match src, carry the EasyDSH banner and never contain stale
   assert.match(cloudflare, /^\/\* easydsh \| MIT \*\//)
   assert.equal(cloudflare.includes('cleanupCloudflare'), true)
   assert.equal(cloudflare.includes('normalizePublicHostname'), true)
+  assert.equal(cloudflare.includes('DSH-Remote'), false)
+  assert.equal(cloudflare.includes('dsh-remote'), false)
 })
 
-test('runtime sources remove old branding except controlled migration constants', async () => {
+test('runtime sources remove all old plugin branding and legacy resource names', async () => {
   for (const file of ['index.js', 'admin.js', 'client.js', 'cloudflare.js', 'cloudflared-env.js', 'cloudflared.js', 'config.js', 'errors.js', 'jwt.js', 'peers.js', 'trust-probe.js', 'access-login-retry.js']) {
     const source = await read(`src/${file}`)
-    assert.equal(source.includes('@local/dsh-pi'), false, `${file} still references @local/dsh-pi`)
-    assert.equal(source.includes('DSH-Pi'), false, `${file} still references DSH-Pi`)
-    assert.equal(source.includes('dsh-pi'), false, `${file} still references dsh-pi`)
-    if (file !== 'cloudflare.js') {
-      assert.equal(source.includes('DSH-Remote') || source.includes('dsh-remote'), false, `${file} still contains legacy branding`)
+    for (const stale of ['@local/dsh-pi', 'DSH-Pi', 'dsh-pi', 'DSH-Remote', 'dsh-remote', 'dshRemote', 'LEGACY_DISPLAY_NAMES', 'LEGACY_SHARED_TUNNEL_NAMES']) {
+      assert.equal(source.includes(stale), false, `${file} still references ${stale}`)
     }
   }
-  const cloudflare = await read('src/cloudflare.js')
-  assert.equal((cloudflare.match(/DSH-Remote/g) ?? []).length, 1, 'only the legacy display-name constant may name DSH-Remote')
-  assert.equal((cloudflare.match(/dsh-remote/g) ?? []).length, 2, 'only the legacy tunnel constant and its documentation may name dsh-remote')
-  assert.match(cloudflare, /LEGACY_DISPLAY_NAMES = Object\.freeze\(\['DSH-Remote'\]\)/)
-  assert.match(cloudflare, /LEGACY_SHARED_TUNNEL_NAMES = Object\.freeze\(\['dsh-remote'\]\)/)
   const retry = await read('src/access-login-retry.js')
   assert.match(retry, /<title>EasyDSH<\/title>/)
   assert.match(retry, /Continue to EasyDSH/)

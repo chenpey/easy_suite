@@ -29,8 +29,7 @@ function makeFetch(handler) {
     calls.push(call)
     let out = await handler(call, calls)
     if (out === undefined) throw new Error(`unexpected request: ${method} ${call.pathname}${parsed.search}`)
-    // Mirror Cloudflare's server-side name filter: the plugin probes both the
-    // current and legacy shared-tunnel names on every resolution.
+    // Mirror Cloudflare's server-side name filter for the shared tunnel name.
     if (method === 'GET' && call.pathname === '/accounts/acct-1/cfd_tunnel' && Array.isArray(out.payload?.result)) {
       const wanted = call.query.get('name')
       out = { ...out, payload: { ...out.payload, result: out.payload.result.filter((tunnel) => tunnel?.name === wanted) } }
@@ -69,7 +68,7 @@ test('provisionCloudflare creates the Access app, tunnel, ingress and DNS from o
       return { status: 201, payload: { success: true, result: { id: 'app-1', aud: 'aud-1', domain: HOST } } }
     }
     if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
-      assert.equal(['easydsh', 'dsh-remote'].includes(query.get('name')), true)
+      assert.equal(query.get('name'), 'easydsh')
       return { payload: { success: true, result: [] } }
     }
     if (method === 'POST' && pathname === '/accounts/acct-1/cfd_tunnel') {
@@ -738,7 +737,7 @@ test('syncCloudflareIngress updates a stale service and keeps every other ingres
     if (method === 'GET' && pathname === '/zones' && query.get('name') === HOST) return { payload: { success: true, result: [] } }
     if (method === 'GET' && pathname === '/zones' && query.get('name') === 'example.com') return activeZone()
     if (method === 'GET' && pathname === '/accounts/acct-1/cfd_tunnel') {
-      assert.equal(['easydsh', 'dsh-remote'].includes(query.get('name')), true)
+      assert.equal(query.get('name'), 'easydsh')
       assert.equal(query.get('is_deleted'), 'false')
       return { payload: { success: true, result: [{ id: 'tunnel-1', name: 'easydsh', config_src: 'cloudflare' }] } }
     }

@@ -17,10 +17,7 @@ const PROVISION_TIMEOUT_MS = 300_000
 const CLEANUP_TIMEOUT_MS = 180_000
 export const INGRESS_SYNC_TIMEOUT_MS = 180_000
 export const DISPLAY_NAME = 'EasyDSH'
-/** Cloudflare names used by the pre-split plugin; recognized only for migration. */
-export const LEGACY_DISPLAY_NAMES = Object.freeze(['DSH-Remote'])
 export const SHARED_TUNNEL_NAME = 'easydsh'
-export const LEGACY_SHARED_TUNNEL_NAMES = Object.freeze(['dsh-remote'])
 const PAGE_SIZE = 100
 const MAX_PAGES = 20 // shortcut: 2,000 entries per collection; revisit if accounts grow larger
 const ACCESS_SESSION_DURATION = '720h'
@@ -701,14 +698,10 @@ function checkSingleHostDestination(app, hostname) {
   return 'ok'
 }
 
-function managedDisplayNames(displayName) {
-  return [...new Set([displayName, ...LEGACY_DISPLAY_NAMES])]
-}
-
 function isManagedAccessAppSignature(app, hostname, displayName) {
   return app?.type === 'self_hosted'
     && typeof app?.name === 'string'
-    && managedDisplayNames(displayName).some((name) => app.name === `${name} ${hostname}`)
+    && app.name === `${displayName} ${hostname}`
     && checkSingleHostDestination(app, hostname) === 'ok'
 }
 
@@ -792,35 +785,20 @@ function isManagedAccessPolicy(policy, displayName) {
   }
   if (policy.decision !== 'allow') return false
   if (policy.reusable !== undefined && policy.reusable !== false) return false
-  if (!managedDisplayNames(displayName).some((name) => policy.name === `${name} allow`)) return false
+  if (policy.name !== `${displayName} allow`) return false
   if (!isEmptyOrAbsentList(policy.require) || !isEmptyOrAbsentList(policy.exclude)) return false
   if (!Array.isArray(policy.include) || policy.include.length === 0) return false
   return policy.include.every(isRecognizableAccessRule)
 }
 
-/** The single Cloudflare Tunnel shared by EasyDSH instances (legacy name: dsh-remote). */
+/** The single Cloudflare Tunnel shared by EasyDSH instances. */
 export function tunnelNameFor() {
   return SHARED_TUNNEL_NAME
 }
 
 async function resolveSharedTunnel(api, accountId) {
-  const names = [SHARED_TUNNEL_NAME, ...LEGACY_SHARED_TUNNEL_NAMES]
-  const settled = await Promise.allSettled(names.map((name) => api.findTunnel(accountId, name)))
-  const rejected = settled.filter((entry) => entry.status === 'rejected')
-  // A canceled cleanup must remain cancelable even if the other probe failed first.
-  const aborted = rejected.find((entry) => entry.reason instanceof CloudflareApiError && entry.reason.code === 'aborted')
-  if (aborted !== undefined) throw aborted.reason
-  if (rejected.length > 0) throw rejected[0].reason
-  const found = names
-    .map((name, index) => ({ name, tunnel: settled[index].value }))
-    .filter((entry) => entry.tunnel !== undefined)
-  if (found.length > 1) {
-    throw new CloudflareApiError(
-      `检测到多个 EasyDSH 共享 Tunnel（${found.map((entry) => entry.name).join('、')}）。为避免写错 Tunnel 或漏清理，本次未修改任何 Cloudflare 资源；请在 Cloudflare 控制台确认并只保留一个共享 Tunnel 后重试。`,
-      { code: 'shared-tunnel-ambiguous' },
-    )
-  }
-  return found[0]
+  const tunnel = await api.findTunnel(accountId, SHARED_TUNNEL_NAME)
+  return tunnel === undefined ? undefined : { name: SHARED_TUNNEL_NAME, tunnel }
 }
 
 /**

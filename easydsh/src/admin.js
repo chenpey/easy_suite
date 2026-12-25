@@ -903,7 +903,7 @@ async function provisionFromUiLocked(ctx, headers, body, options = {}) {
       if (error.code === 'aborted') throw abortProvision()
       let statusCode = 502
       if (error.code === 'unsupported-identity') statusCode = 400
-      else if (error.code === 'access-policy-mismatch' || error.code === 'shared-tunnel-ambiguous') statusCode = 409
+      else if (error.code === 'access-policy-mismatch') statusCode = 409
       throw new AdminError(error.message, statusCode, error.code)
     }
     throw error
