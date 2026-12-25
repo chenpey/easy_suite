@@ -1380,14 +1380,6 @@ function sanitizeInternalPatch(input) {
   if (input.managedTrustedHosts !== void 0) patch.managedTrustedHosts = normalizeManagedTrustedHosts(input.managedTrustedHosts);
   return patch;
 }
-var LEGACY_MAIN_PLUGIN_ID = "dsh-remote";
-function legacyRemoteIsEnabled(entry) {
-  if (entry === void 0) return false;
-  return entryConfig(entry).enabled === true || rawConfig(entry).enabled === true;
-}
-function legacyRemoteConflict() {
-  return new AdminError("\u68C0\u6D4B\u5230\u65E7 DSH-Remote \u4ECD\u5728\u542F\u7528\u3002\u65B0\u65E7\u63D2\u4EF6\u4F1A\u5171\u7528\u51ED\u636E\u5E76\u540C\u65F6\u542F\u52A8 cloudflared\uFF0C\u8BF7\u5148\u5728\u65E7\u8BBE\u7F6E\u9875\u505C\u7528 DSH-Remote \u5E76\u5347\u7EA7\u6216\u5378\u8F7D DSH-Pi\uFF0C\u518D\u56DE\u5230 EasyDSH \u542F\u7528\u3002", 409, "legacy-remote-enabled");
-}
 function findEntries(ctx) {
   let entries = [];
   try {
@@ -1396,9 +1388,8 @@ function findEntries(ctx) {
     entries = [];
   }
   const main = entries.find((entry) => entry.options?.id === "easydsh");
-  const legacyMain = entries.find((entry) => entry.options?.id === LEGACY_MAIN_PLUGIN_ID);
   const connection = entries.find((entry) => entry.options?.id === "connection" && entry.options?.name === "@deepseek-ai/dsh-client-connection") ?? entries.find((entry) => entry.options?.id === "connection");
-  return { main, connection, legacyMain };
+  return { main, connection };
 }
 function sourceFromDescribe(info) {
   if (info?.configured !== true) return null;
@@ -1507,7 +1498,7 @@ async function saveConfig(ctx, headers, body, options = {}) {
   return enqueueWrite(ctx, () => saveConfigLocked(ctx, headers, body, options));
 }
 async function prepareSavePlan(ctx, headers, body, { remoteAddress = "", forceCredentialRevision = false, internalPatch } = {}) {
-  const { main, connection, legacyMain } = findEntries(ctx);
+  const { main, connection } = findEntries(ctx);
   if (main === void 0) throw new AdminError("\u627E\u4E0D\u5230 easydsh \u914D\u7F6E\u884C\uFF08\u63D2\u4EF6\u672A\u5B89\u88C5\u6216\u672A\u6B63\u786E\u52A0\u8F7D\uFF09", 404, "missing-entry");
   const effective = entryConfig(main);
   const current = projectConfig(effective);
@@ -1516,7 +1507,6 @@ async function prepareSavePlan(ctx, headers, body, { remoteAddress = "", forceCr
   }
   if (!isRecord(body)) throw new AdminError("\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F JSON \u5BF9\u8C61", 400, "invalid-json");
   const patch = sanitizeUiConfig(body.config);
-  if (patch.enabled === true && legacyRemoteIsEnabled(legacyMain)) throw legacyRemoteConflict();
   if (body.tunnelToken !== void 0 && typeof body.tunnelToken !== "string") throw new AdminError("tunnelToken \u5FC5\u987B\u662F\u5B57\u7B26\u4E32", 400, "invalid-config");
   const tunnelToken = typeof body.tunnelToken === "string" ? body.tunnelToken.trim() : "";
   if (typeof body.tunnelToken === "string" && body.tunnelToken !== "" && tunnelToken === "") throw new AdminError("tunnelToken \u4E0D\u80FD\u53EA\u5305\u542B\u7A7A\u767D", 400, "invalid-config");
@@ -1890,14 +1880,13 @@ async function provisionFromUi(ctx, headers, body, options = {}) {
   return enqueueWrite(ctx, () => provisionFromUiLocked(ctx, headers, body, options));
 }
 async function provisionFromUiLocked(ctx, headers, body, options = {}) {
-  const { main, legacyMain } = findEntries(ctx);
+  const { main } = findEntries(ctx);
   if (main === void 0) throw new AdminError("\u627E\u4E0D\u5230 easydsh \u914D\u7F6E\u884C\uFF08\u63D2\u4EF6\u672A\u5B89\u88C5\u6216\u672A\u6B63\u786E\u52A0\u8F7D\uFF09", 404, "missing-entry");
   const current = projectConfig(entryConfig(main));
   const remoteAddress = typeof options.remoteAddress === "string" ? options.remoteAddress : "";
   if (isViaCloudflare(headers, current.publicHostname, remoteAddress)) {
     throw new AdminError("\u6B63\u5728\u7ECF Cloudflare \u516C\u7F51\u8BBF\u95EE\uFF1A\u4FDD\u5B58\u4F1A\u91CD\u542F\u96A7\u9053\u5E76\u65AD\u5F00\u5F53\u524D\u8FDE\u63A5\uFF0C\u6B64\u5904\u53EA\u8BFB\u3002\u8BF7\u5728\u672C\u673A DSH \u9875\u9762\uFF08localOrigin\uFF09\u7684 Plugins \u914D\u7F6E\u9875\u4FEE\u6539\u5E76\u4FDD\u5B58\u3002", 403, "remote-save-disabled");
   }
-  if (legacyRemoteIsEnabled(legacyMain)) throw legacyRemoteConflict();
   const signal = options.signal;
   const abortProvision = () => new AdminError("\u4E00\u952E\u914D\u7F6E\u5DF2\u53D6\u6D88\uFF08\u5BA2\u6237\u7AEF\u65AD\u5F00\u8FDE\u63A5\uFF09\uFF0C\u672A\u4FEE\u6539\u672C\u5730\u914D\u7F6E\u4E0E\u51ED\u636E\u3002", 503, "provision-aborted");
   const ensureNotAborted = () => {

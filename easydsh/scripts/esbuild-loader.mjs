@@ -27,7 +27,7 @@ export function loadEsbuild() {
 
 export async function buildDist(outDir, esbuild = loadEsbuild(), buildRoot = root) {
   const { build } = esbuild
-  for (const [entry, outfile] of [['src/index.js', 'index.js'], ['src/admin.js', 'admin.js']]) {
+  for (const [entry, outfile] of [['src/index.js', 'index.js'], ['src/admin.js', 'admin.js'], ['src/cloudflare.js', 'cloudflare.js']]) {
     await build({
       absWorkingDir: buildRoot,
       entryPoints: [entry],

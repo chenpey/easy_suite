@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { cp, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/+$/, '')
@@ -55,7 +55,10 @@ test('package manifest is the standalone easydsh bundle with no install-time hoo
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@deepseek-ai/schemastery', 'esbuild'])
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  assert.deepEqual(pkg.bin, { easydsh: './scripts/easydsh.mjs' })
+  assert.deepEqual(pkg.bin, {
+    'easydsh-update': './scripts/easydsh-update.mjs',
+    'easydsh-uninstall': './scripts/easydsh-uninstall.mjs',
+  })
   assert.equal(pkg.scripts.build, 'node scripts/build.mjs')
   assert.equal(pkg.scripts['check:dist'], 'node scripts/check-dist.mjs')
   assert.equal(pkg.scripts.test, 'node --test')
@@ -66,6 +69,34 @@ test('package manifest is the standalone easydsh bundle with no install-time hoo
   assert.match(pkg.engines.node, />=22\.19\.0/)
   assert.match(pkg.repository.url, /chenpey\/easy_suite\.git/)
   assert.equal(pkg.repository.directory, 'easydsh')
+})
+
+test('bin targets exist, carry a node shebang, are executable and match the lockfile', async () => {
+  assert.deepEqual(lock.packages[''].bin, {
+    'easydsh-update': 'scripts/easydsh-update.mjs',
+    'easydsh-uninstall': 'scripts/easydsh-uninstall.mjs',
+  })
+  for (const [name, target] of Object.entries(pkg.bin)) {
+    assert.equal(lock.packages[''].bin[name], target.slice(2), `lockfile bin drift for ${name}`)
+    const file = join(root, target)
+    assert.equal(existsSync(file), true, `bin ${name} target missing: ${target}`)
+    assert.match(await readFile(file, 'utf8'), /^#!\/usr\/bin\/env node\n/, `bin ${name} needs a node shebang`)
+    if (process.platform !== 'win32') assert.notEqual((await stat(file)).mode & 0o111, 0, `bin ${name} target must be executable`)
+  }
+})
+
+test('published scripts only import files covered by package files', async () => {
+  const published = new Set(pkg.files.map((entry) => entry.replace(/^\.\//u, '')))
+  for (const script of pkg.files.filter((entry) => entry.startsWith('scripts/'))) {
+    const source = await read(script)
+    for (const match of source.matchAll(/from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/gu)) {
+      const spec = match[1] ?? match[2]
+      if (!spec.startsWith('.')) continue
+      const target = relative(root, resolve(dirname(join(root, script)), spec))
+      const covered = [...published].some((entry) => target === entry || target.startsWith(`${entry}/`))
+      assert.equal(covered, true, `${script} imports ${spec}, which package files do not publish`)
+    }
+  }
 })
 
 test('exports cover the carrier, main plugin, admin API, client, locales, icons and metadata', () => {
@@ -82,10 +113,10 @@ test('exports cover the carrier, main plugin, admin API, client, locales, icons 
     './admin/icon': './icon.svg',
     './package.json': './package.json',
   })
-  for (const required of ['index.js', 'dist', 'cordis.patch.yml', 'locale', 'main/locale', 'admin/locale', 'icon.svg', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts/easydsh.mjs', 'scripts/lifecycle-core.mjs']) {
+  for (const required of ['index.js', 'dist', 'cordis.patch.yml', 'locale', 'main/locale', 'admin/locale', 'icon.svg', 'docs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts/easydsh-update.mjs', 'scripts/easydsh-uninstall.mjs', 'scripts/lifecycle-core.mjs', 'scripts/uninstall-core.mjs']) {
     assert.equal(pkg.files.includes(required), true, `files is missing ${required}`)
   }
-  assert.deepEqual(pkg.files.filter((entry) => entry.startsWith('scripts/')).sort(), ['scripts/easydsh.mjs', 'scripts/lifecycle-core.mjs'])
+  assert.deepEqual(pkg.files.filter((entry) => entry.startsWith('scripts/')).sort(), ['scripts/easydsh-uninstall.mjs', 'scripts/easydsh-update.mjs', 'scripts/lifecycle-core.mjs', 'scripts/uninstall-core.mjs'])
   for (const forbidden of ['src', 'test', 'tests', 'remote', 'node_modules', '.easydsh-build.lock', 'scripts/build.mjs', 'scripts/build-core.mjs', 'scripts/check-dist.mjs', 'scripts/esbuild-loader.mjs']) {
     assert.equal(pkg.files.some((entry) => entry === forbidden || entry.startsWith(`${forbidden}/`)), false, `files must not publish ${forbidden}`)
   }
@@ -139,7 +170,8 @@ test('root, main and admin display metadata, configuration preview and icon are 
     assert.equal(bundle.detail, language === 'zh' ? 'docs/DETAIL.zh.md' : 'docs/DETAIL.en.md')
     assert.match(await read(bundle.detail), /preview-config/)
     assert.equal(/DSH-Pi|DSH-Remote|dsh-remote|非官方|未实测|未验证|fail-closed|legacy|迁移|安全提示/.test(bundle.description), false)
-    assert.match(bundle.description, /easydsh (?:install|update|uninstall)/)
+    assert.match(bundle.description, /easydsh-update/)
+    assert.match(bundle.description, /easydsh-uninstall/)
     const mainTitle = language === 'zh' ? 'EasyDSH 远程访问' : 'EasyDSH remote access'
     const main = JSON.parse(await read(`main/locale/${language}.json`)).meta
     assert.equal(main.title, mainTitle)
@@ -183,18 +215,25 @@ test('dist artifacts match src, carry the EasyDSH banner and never contain stale
   assert.match(admin, /^\/\* easydsh \| MIT \*\//)
   assert.equal(admin.includes('EasyDSH'), true)
   assert.equal(admin.includes('easydsh-admin'), true)
-  assert.equal(admin.includes('DSH-Remote'), true, 'admin keeps only the legacy conflict message')
+  assert.equal(admin.includes('DSH-Pi'), false)
+  assert.equal(admin.includes('dsh-pi'), false)
+  assert.equal(admin.includes('legacy-remote-enabled'), false)
   const client = await read('dist/client.js')
   assert.match(client, /__ModuleLoader__\.load\(\{\s*id: 'easydsh'/)
   assert.equal(client, await read('src/client.js'))
+  const cloudflare = await read('dist/cloudflare.js')
+  assert.match(cloudflare, /^\/\* easydsh \| MIT \*\//)
+  assert.equal(cloudflare.includes('cleanupCloudflare'), true)
+  assert.equal(cloudflare.includes('normalizePublicHostname'), true)
 })
 
 test('runtime sources remove old branding except controlled migration constants', async () => {
   for (const file of ['index.js', 'admin.js', 'client.js', 'cloudflare.js', 'cloudflared-env.js', 'cloudflared.js', 'config.js', 'errors.js', 'jwt.js', 'peers.js', 'trust-probe.js', 'access-login-retry.js']) {
     const source = await read(`src/${file}`)
     assert.equal(source.includes('@local/dsh-pi'), false, `${file} still references @local/dsh-pi`)
-    if (!['cloudflare.js', 'admin.js'].includes(file)) {
-      assert.equal(source.includes('DSH-Pi'), false, `${file} still references DSH-Pi`)
+    assert.equal(source.includes('DSH-Pi'), false, `${file} still references DSH-Pi`)
+    assert.equal(source.includes('dsh-pi'), false, `${file} still references dsh-pi`)
+    if (file !== 'cloudflare.js') {
       assert.equal(source.includes('DSH-Remote') || source.includes('dsh-remote'), false, `${file} still contains legacy branding`)
     }
   }
@@ -203,8 +242,6 @@ test('runtime sources remove old branding except controlled migration constants'
   assert.equal((cloudflare.match(/dsh-remote/g) ?? []).length, 2, 'only the legacy tunnel constant and its documentation may name dsh-remote')
   assert.match(cloudflare, /LEGACY_DISPLAY_NAMES = Object\.freeze\(\['DSH-Remote'\]\)/)
   assert.match(cloudflare, /LEGACY_SHARED_TUNNEL_NAMES = Object\.freeze\(\['dsh-remote'\]\)/)
-  const admin = await read('src/admin.js')
-  assert.match(admin, /LEGACY_MAIN_PLUGIN_ID = 'dsh-remote'/)
   const retry = await read('src/access-login-retry.js')
   assert.match(retry, /<title>EasyDSH<\/title>/)
   assert.match(retry, /Continue to EasyDSH/)
@@ -242,11 +279,11 @@ test('README exposes only three lifecycle commands while keeping positive config
   assert.match(readme, new RegExp(`当前版本：\x60${escapeRegExp(pkg.version)}\x60`))
   const commands = readme.split('\n').filter((line) => line.startsWith('dsh plugin '))
   assert.deepEqual(commands, [
-    "dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh install",
-    "dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh update",
-    "dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh uninstall",
+    'dsh plugin --profile desktop add "github:chenpey/easy_suite#main&path:/easydsh"',
+    'dsh plugin --profile desktop exec easydsh-update',
+    'dsh plugin --profile desktop exec easydsh-uninstall --apply',
   ])
-  assert.doesNotMatch(readme, /easydsh-update|--version|easydsh help|--help|exec easydsh|dsh plugin --profile desktop add|DSH-Pi|DSH-Remote|dsh-remote|非官方|未实测|未验证|fail-closed|legacy|迁移/)
+  assert.doesNotMatch(readme, /dlx|easydsh install|easydsh update|easydsh uninstall|--version|easydsh help|--help|exec easydsh |DSH-Pi|DSH-Remote|dsh-remote|非官方|未实测|未验证|fail-closed|legacy|迁移/)
   assert.match(readme, /核心特性/)
   assert.match(readme, /启用与一键配置/)
   assert.match(readme, /日常管理/)

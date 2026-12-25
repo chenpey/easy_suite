@@ -13,7 +13,7 @@ Easy Suite is a multi-project repository for cross-device file transfer, self-ho
 | [EasyNote](easynote/) | `1.7.2` |
 | [EasyTest](easytest/) | `0.4.2` |
 | [EasyGSync](easygsync/) | `1.2.6` |
-| [EasyDSH](easydsh/) | `0.9.1` |
+| [EasyDSH](easydsh/) | `0.10.0` |
 <!-- versions:end -->
 
 ## Projects
@@ -62,9 +62,9 @@ See [EasyGSync README](easygsync/README.md) for details.
 
 A standalone remote-access plugin for DeepSeek Harness (DSH) that publishes the DSH Web UI at a fixed HTTPS hostname through Cloudflare Tunnel + Access and verifies Access identities as DSH owner sessions inside the Host process.
 
-- **Key Capabilities**: One-click Cloudflare Tunnel/Access/DNS setup, automatic shared-tunnel ingress port sync, Access JWT/JWKS verification and owner sessions, an identity allowlist, a dedicated settings page, secure DSH Credentials storage, precise cloud cleanup, and a packaged `easydsh` install/update/uninstall CLI.
+- **Key Capabilities**: One-click Cloudflare Tunnel/Access/DNS setup, automatic shared-tunnel ingress port sync, Access JWT/JWKS verification and owner sessions, an identity allowlist, a dedicated settings page, secure DSH Credentials storage, precise cloud cleanup, and packaged `dsh plugin` install/update/uninstall commands (`easydsh-update`, `easydsh-uninstall`).
 - **Tech Stack**: Node.js 22.19+, DSH `^0.3.0-rc.4`, Cloudflare Tunnel + Access APIs, local `cloudflared`, esbuild-built precommitted artifacts.
-- **Install & Run**: Use the three `easydsh install`, `easydsh update` and `easydsh uninstall` commands to install, update and uninstall; verify in the `easydsh` directory with `npm ci --ignore-scripts && npm run check:dist && npm test`.
+- **Install & Run**: Install with `dsh plugin --profile desktop add "github:chenpey/easy_suite#main&path:/easydsh"`, then update and fully uninstall (Cloudflare resources, profile config and DSH Credentials included) with `dsh plugin --profile desktop exec easydsh-update` and `dsh plugin --profile desktop exec easydsh-uninstall --apply`; verify in the `easydsh` directory with `npm ci --ignore-scripts && npm run check:dist && npm test`.
 
 See [EasyDSH README](easydsh/README.md) for details.
 

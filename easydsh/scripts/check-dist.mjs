@@ -7,7 +7,7 @@ import { buildDist } from './esbuild-loader.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const distDir = join(root, 'dist')
 const tempDir = await mkdtemp(join(tmpdir(), 'easydsh-dist-'))
-const EXPECTED_FILES = ['index.js', 'admin.js', 'client.js']
+const EXPECTED_FILES = ['index.js', 'admin.js', 'client.js', 'cloudflare.js']
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 }
 
 let cleaning = null

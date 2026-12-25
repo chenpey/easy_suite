@@ -18,6 +18,7 @@ async function withFixture(distMarker, run) {
       await writeFile(join(root, 'dist', 'index.js'), `old index ${distMarker}\n`)
       await writeFile(join(root, 'dist', 'admin.js'), `old admin ${distMarker}\n`)
       await writeFile(join(root, 'dist', 'client.js'), `old client ${distMarker}\n`)
+      await writeFile(join(root, 'dist', 'cloudflare.js'), `old cloudflare ${distMarker}\n`)
     }
     return await run(root)
   } finally {
@@ -33,6 +34,7 @@ function makeBuild(marker = 'new') {
       calls.push({ outDir, esbuild, buildRoot })
       await writeFile(join(outDir, 'index.js'), `new index ${marker}\n`)
       await writeFile(join(outDir, 'admin.js'), `new admin ${marker}\n`)
+      await writeFile(join(outDir, 'cloudflare.js'), `new cloudflare ${marker}\n`)
     },
   }
 }
@@ -52,7 +54,7 @@ async function rootExtras(root) {
 
 async function assertNoDistLeftovers(root) {
   assert.deepEqual(await rootExtras(root), [], 'unexpected stage/backup/lock entries in package root')
-  assert.deepEqual((await readdir(join(root, 'dist'))).sort(), ['admin.js', 'client.js', 'index.js'])
+  assert.deepEqual((await readdir(join(root, 'dist'))).sort(), ['admin.js', 'client.js', 'cloudflare.js', 'index.js'])
 }
 
 function makeRecorder() {
@@ -357,13 +359,15 @@ test('buildDist resolves entries and working directory from the provided root wi
       },
     }
     await buildDist(outDir, fakeEsbuild, fixtureRoot)
-    assert.equal(options.length, 2)
-    assert.deepEqual(options.map((entry) => entry.absWorkingDir), [fixtureRoot, fixtureRoot])
-    assert.deepEqual(options.map((entry) => entry.entryPoints), [['src/index.js'], ['src/admin.js']])
+    assert.equal(options.length, 3)
+    assert.deepEqual(options.map((entry) => entry.absWorkingDir), [fixtureRoot, fixtureRoot, fixtureRoot])
+    assert.deepEqual(options.map((entry) => entry.entryPoints), [['src/index.js'], ['src/admin.js'], ['src/cloudflare.js']])
     assert.equal(options[0].outfile, join(outDir, 'index.js'))
     assert.equal(options[1].outfile, join(outDir, 'admin.js'))
+    assert.equal(options[2].outfile, join(outDir, 'cloudflare.js'))
     assert.match(options[0].banner.js, /^\/\* easydsh \| MIT \| bundles @deepseek-ai\/schemastery & @deepseek-ai\/cosmokit \(MIT\) \*\/$/)
     assert.match(options[1].banner.js, /^\/\* easydsh \| MIT \*\/$/)
+    assert.match(options[2].banner.js, /^\/\* easydsh \| MIT \*\/$/)
     assert.doesNotMatch(options[0].banner.js, /9\.9\.9/)
   } finally {
     await rm(fixtureRoot, { recursive: true, force: true })

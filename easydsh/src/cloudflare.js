@@ -9,6 +9,8 @@
 import { normalizeIssuer } from './jwt.js'
 import { normalizePublicHostname } from './config.js'
 
+export { normalizePublicHostname }
+
 export const DEFAULT_CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4'
 const DEFAULT_TIMEOUT_MS = 15_000
 const PROVISION_TIMEOUT_MS = 300_000

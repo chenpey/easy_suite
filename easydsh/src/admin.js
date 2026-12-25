@@ -238,18 +238,6 @@ function sanitizeInternalPatch(input) {
   return patch
 }
 
-/** Old DSH-Pi row that must not run concurrently with the independent EasyDSH plugin. */
-const LEGACY_MAIN_PLUGIN_ID = 'dsh-remote'
-
-function legacyRemoteIsEnabled(entry) {
-  if (entry === undefined) return false
-  return entryConfig(entry).enabled === true || rawConfig(entry).enabled === true
-}
-
-function legacyRemoteConflict() {
-  return new AdminError('检测到旧 DSH-Remote 仍在启用。新旧插件会共用凭据并同时启动 cloudflared，请先在旧设置页停用 DSH-Remote 并升级或卸载 DSH-Pi，再回到 EasyDSH 启用。', 409, 'legacy-remote-enabled')
-}
-
 function findEntries(ctx) {
   let entries = []
   try {
@@ -258,10 +246,9 @@ function findEntries(ctx) {
     entries = []
   }
   const main = entries.find((entry) => entry.options?.id === 'easydsh')
-  const legacyMain = entries.find((entry) => entry.options?.id === LEGACY_MAIN_PLUGIN_ID)
   const connection = entries.find((entry) => entry.options?.id === 'connection' && entry.options?.name === '@deepseek-ai/dsh-client-connection')
     ?? entries.find((entry) => entry.options?.id === 'connection')
-  return { main, connection, legacyMain }
+  return { main, connection }
 }
 
 function sourceFromDescribe(info) {
@@ -398,7 +385,7 @@ export async function saveConfig(ctx, headers, body, options = {}) {
 }
 
 async function prepareSavePlan(ctx, headers, body, { remoteAddress = '', forceCredentialRevision = false, internalPatch } = {}) {
-  const { main, connection, legacyMain } = findEntries(ctx)
+  const { main, connection } = findEntries(ctx)
   if (main === undefined) throw new AdminError('找不到 easydsh 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
   const effective = entryConfig(main)
   const current = projectConfig(effective)
@@ -407,7 +394,6 @@ async function prepareSavePlan(ctx, headers, body, { remoteAddress = '', forceCr
   }
   if (!isRecord(body)) throw new AdminError('请求体必须是 JSON 对象', 400, 'invalid-json')
   const patch = sanitizeUiConfig(body.config)
-  if (patch.enabled === true && legacyRemoteIsEnabled(legacyMain)) throw legacyRemoteConflict()
   if (body.tunnelToken !== undefined && typeof body.tunnelToken !== 'string') throw new AdminError('tunnelToken 必须是字符串', 400, 'invalid-config')
   const tunnelToken = typeof body.tunnelToken === 'string' ? body.tunnelToken.trim() : ''
   if (typeof body.tunnelToken === 'string' && body.tunnelToken !== '' && tunnelToken === '') throw new AdminError('tunnelToken 不能只包含空白', 400, 'invalid-config')
@@ -832,14 +818,13 @@ export async function provisionFromUi(ctx, headers, body, options = {}) {
 }
 
 async function provisionFromUiLocked(ctx, headers, body, options = {}) {
-  const { main, legacyMain } = findEntries(ctx)
+  const { main } = findEntries(ctx)
   if (main === undefined) throw new AdminError('找不到 easydsh 配置行（插件未安装或未正确加载）', 404, 'missing-entry')
   const current = projectConfig(entryConfig(main))
   const remoteAddress = typeof options.remoteAddress === 'string' ? options.remoteAddress : ''
   if (isViaCloudflare(headers, current.publicHostname, remoteAddress)) {
     throw new AdminError('正在经 Cloudflare 公网访问：保存会重启隧道并断开当前连接，此处只读。请在本机 DSH 页面（localOrigin）的 Plugins 配置页修改并保存。', 403, 'remote-save-disabled')
   }
-  if (legacyRemoteIsEnabled(legacyMain)) throw legacyRemoteConflict()
   const signal = options.signal
   const abortProvision = () => new AdminError('一键配置已取消（客户端断开连接），未修改本地配置与凭据。', 503, 'provision-aborted')
   const ensureNotAborted = () => {

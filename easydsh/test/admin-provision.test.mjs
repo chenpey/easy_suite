@@ -1350,88 +1350,16 @@ test('provisionFromUi attempts the pasted API token restore once when the rollba
   assert.equal(h.credentials.has(TUNNEL_TOKEN_REF), false)
 })
 
-test('an enabled legacy dsh-remote row blocks enabling and provisioning before any credential or cloud write', async () => {
-  const h = makeHarness()
-  const legacyConfig = { enabled: true, publicHostname: HOST }
-  const legacyEntry = { options: { id: 'dsh-remote', name: '@local/dsh-pi/remote', config: legacyConfig }, fiber: { effectiveConfig: legacyConfig } }
-  const originalEntries = h.ctx.configEditor.entries
-  h.ctx.configEditor.entries = () => [...originalEntries(), legacyEntry]
-  const credCalls = instrumentCredentials(h)
-  const isConflict = (error) => error.statusCode === 409 && error.code === 'legacy-remote-enabled' && /DSH-Remote/.test(error.message)
-  await assert.rejects(
-    saveConfig(h.ctx, { host: '127.0.0.1:3080' }, {
-      config: uiConfig({ enabled: true, publicHostname: HOST, teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-1' }),
-      tunnelToken: 'migration-tunnel-token-1',
-    }),
-    isConflict,
-  )
-  let cloudCalls = 0
-  await assert.rejects(
-    provisionFromUi(
-      h.ctx,
-      { host: '127.0.0.1:3080' },
-      { config: uiConfig({ publicHostname: HOST }), apiToken: 'api-migration-provision-token' },
-      { fetchImpl: async () => { cloudCalls += 1; throw new Error('must not call Cloudflare') } },
-    ),
-    isConflict,
-  )
-  assert.equal(credCalls.set, 0)
-  assert.equal(credCalls.unset, 0)
-  assert.equal(cloudCalls, 0)
-  assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, false)
-})
-
-test('a disabled legacy dsh-remote row does not block enabling EasyDSH', async () => {
-  const h = makeHarness()
-  const legacyConfig = { enabled: false, publicHostname: HOST }
-  const legacyEntry = { options: { id: 'dsh-remote', name: '@local/dsh-pi/remote', config: legacyConfig }, fiber: { effectiveConfig: legacyConfig } }
-  const originalEntries = h.ctx.configEditor.entries
-  h.ctx.configEditor.entries = () => [...originalEntries(), legacyEntry]
-  const result = await saveConfig(h.ctx, { host: '127.0.0.1:3080' }, {
-    config: uiConfig({ enabled: true, publicHostname: HOST, teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-1' }),
-    tunnelToken: 'migration-tunnel-token-2',
-  })
-  assert.equal(result.ok, true)
-  assert.equal(result.config.enabled, true)
-  assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, true)
-  assert.equal(h.credentials.has(TUNNEL_TOKEN_REF), true)
-})
-
-test('raw-enabled and effective-enabled legacy rows both block enabling EasyDSH', async () => {
-  for (const [rawEnabled, effectiveEnabled] of [[true, false], [false, true]]) {
-    const h = makeHarness()
-    const legacyEntry = {
-      options: { id: 'dsh-remote', name: '@local/dsh-pi/remote', config: { enabled: rawEnabled, publicHostname: HOST } },
-      fiber: { effectiveConfig: { enabled: effectiveEnabled, publicHostname: HOST } },
-    }
-    const originalEntries = h.ctx.configEditor.entries
-    h.ctx.configEditor.entries = () => [...originalEntries(), legacyEntry]
-    const credCalls = instrumentCredentials(h)
-    await assert.rejects(
-      saveConfig(h.ctx, { host: '127.0.0.1:3080' }, {
-        config: uiConfig({ enabled: true, publicHostname: HOST, teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-1' }),
-        tunnelToken: 'raw-effective-legacy-guard-token',
-      }),
-      (error) => error.statusCode === 409 && error.code === 'legacy-remote-enabled',
-    )
-    assert.equal(credCalls.set, 0)
-    assert.equal(h.mainEntry.fiber.effectiveConfig.enabled, false)
-  }
-})
-
-test('provision keeps missing-entry and remote-save guard precedence over the legacy conflict', async () => {
-  const legacyEntry = { options: { id: 'dsh-remote', name: '@local/dsh-pi/remote', config: { enabled: true } }, fiber: { effectiveConfig: { enabled: true } } }
-  const proxied = makeHarness()
-  const originalProxied = proxied.ctx.configEditor.entries
-  proxied.ctx.configEditor.entries = () => [...originalProxied(), legacyEntry]
+test('provision keeps missing-entry and remote-save guards ahead of any credential or cloud write', async () => {
   let cloudCalls = 0
   const fetchImpl = async () => { cloudCalls += 1; throw new Error('must not call Cloudflare') }
+  const proxied = makeHarness()
   await assert.rejects(
     provisionFromUi(proxied.ctx, { host: '127.0.0.1:3080', 'cf-ray': 'ray-1' }, { config: uiConfig({ publicHostname: HOST }), apiToken: 'api-guard-precedence-token' }, { fetchImpl }),
     (error) => error.statusCode === 403 && error.code === 'remote-save-disabled',
   )
   const missing = makeHarness()
-  missing.ctx.configEditor.entries = () => [missing.connectionEntry, legacyEntry]
+  missing.ctx.configEditor.entries = () => [missing.connectionEntry]
   await assert.rejects(
     provisionFromUi(missing.ctx, { host: '127.0.0.1:3080' }, { config: uiConfig({ publicHostname: HOST }), apiToken: 'api-guard-precedence-token' }, { fetchImpl }),
     (error) => error.statusCode === 404 && error.code === 'missing-entry',
@@ -1505,32 +1433,4 @@ test('cleanupFromUi reports partial-cleanup without claiming deletion when ambig
   assert.equal(calls.some((call) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(call.method)), false)
   assert.equal(h.credentials.get(TUNNEL_TOKEN_REF), tunnelToken)
   assert.equal(h.credentials.get(CLOUDFLARE_API_TOKEN_REF), apiToken)
-})
-
-test('disabling and non-destructive cleanup remain available while a legacy row is still enabled', async () => {
-  const legacyEntry = { options: { id: 'dsh-remote', name: '@local/dsh-pi/remote', config: { enabled: true } }, fiber: { effectiveConfig: { enabled: true } } }
-  const cleanup = makeHarness()
-  const originalCleanupEntries = cleanup.ctx.configEditor.entries
-  cleanup.ctx.configEditor.entries = () => [...originalCleanupEntries(), legacyEntry]
-  cleanup.credentials.set(TUNNEL_TOKEN_REF, 'non-destructive-tunnel-token')
-  cleanup.credentials.set(CLOUDFLARE_API_TOKEN_REF, 'non-destructive-api-token')
-  saveEnabledConfig(cleanup)
-  const cleaned = await cleanupFromUi(cleanup.ctx, { host: '127.0.0.1:3080' }, { deleteCloudflareResources: false })
-  assert.equal(cleaned.ok, true)
-  assert.equal(cleaned.config.enabled, false)
-  assert.equal(cleaned.cleanup.cloudResourcesDeleted, false)
-  assert.equal(cleanup.credentials.has(TUNNEL_TOKEN_REF), false)
-  assert.equal(cleanup.credentials.has(CLOUDFLARE_API_TOKEN_REF), false)
-
-  const disabling = makeHarness()
-  const originalDisablingEntries = disabling.ctx.configEditor.entries
-  disabling.ctx.configEditor.entries = () => [...originalDisablingEntries(), legacyEntry]
-  disabling.credentials.set(TUNNEL_TOKEN_REF, 'pause-tunnel-token')
-  saveEnabledConfig(disabling)
-  const saved = await saveConfig(disabling.ctx, { host: '127.0.0.1:3080' }, {
-    config: uiConfig({ enabled: false, publicHostname: HOST, teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-1' }),
-  })
-  assert.equal(saved.ok, true)
-  assert.equal(saved.config.enabled, false)
-  assert.equal(disabling.mainEntry.fiber.effectiveConfig.enabled, false)
 })

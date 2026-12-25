@@ -1,6 +1,6 @@
 # EasyDSH 远程访问
 
-当前版本：`0.9.1`
+当前版本：`0.10.0`
 
 EasyDSH 是一个独立的 DeepSeek Harness（DSH）插件：通过 **Cloudflare Tunnel + Cloudflare Access** 把本机 DSH Web UI 发布到固定 HTTPS 域名。浏览器经 Access 登录后，插件在 DSH 进程内校验身份并签发 `owner` 会话，同时托管本机 `cloudflared`，让手机、平板或其他电脑都能方便、稳定地访问自己的 DSH。
 
@@ -20,15 +20,25 @@ EasyDSH 是一个独立的 DeepSeek Harness（DSH）插件：通过 **Cloudflare
 
 ## 安装 / 更新 / 卸载
 
-以下三条命令均由 `dsh plugin` 封装，分别完成首次安装、更新与卸载：
+以下三条命令均由 `dsh plugin` 封装，分别完成首次安装、更新与完全卸载：
 
 ```sh
-dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh install
-dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh update
-dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:/easydsh' easydsh uninstall
+dsh plugin --profile desktop add "github:chenpey/easy_suite#main&path:/easydsh"
+dsh plugin --profile desktop exec easydsh-update
+dsh plugin --profile desktop exec easydsh-uninstall --apply
 ```
 
-执行后重启 DSH，新会话生效。
+执行后重启 DSH，新会话生效；建议先退出 DSH Desktop 再执行卸载（或卸载后立即重启），避免运行中的配置写入与卸载同时发生。从 0.9.1 及更早版本升级时，先重新执行一次上面的安装命令以装好 `easydsh-update` 与 `easydsh-uninstall`，再使用它们更新或卸载。
+
+`easydsh-uninstall` 默认只打印清理计划（`--check`，不发网络请求、不改文件），加上 `--apply` 才会执行完整卸载，一次清理：
+
+- **Cloudflare 云端资源**：已保存公网主机名对应的受管 Access 应用、DNS CNAME 与共享 Tunnel 的 ingress 规则；共享 Tunnel 保留（可能承载其它主机名）。云端清理需要 DSH Credentials 中的 `CLOUDFLARE_API_TOKEN` 或同名环境变量；Token 缺失时可加 `--skip-cloud` 仅清理本地。
+- **profile 配置**：`cordis.patch.yml` 中 EasyDSH 的配置行，以及 `connection.trustedHosts` 中由 EasyDSH 记录或保存的主机名；其它行与注释原样保留。
+- **DSH Credentials**：`CLOUDFLARE_TUNNEL_TOKEN` 与 `CLOUDFLARE_API_TOKEN`（`--skip-cloud` 也会删除这两个 Token）。
+- **构建许可与状态文件**：`pnpm-workspace.yaml` 与 `node_modules/` 状态文件中的历史构建许可记录。
+- **依赖与登记**：EasyDSH 依赖、`node_modules` 副本、`.bin` 命令链接与 `dsh.profile.bundles` 条目。
+
+云端清理失败时不会改动任何本地文件与凭据，修复后可直接重试；若 Access 应用无法确认归属，会保留该应用并提示在 Cloudflare Zero Trust → Access → Applications 手动处理。卸载不改动本机自行安装的 `cloudflared`，也不清理 pnpm 共享缓存。
 
 ## 启用与一键配置
 
@@ -52,7 +62,7 @@ dsh plugin --profile desktop dlx --package 'github:chenpey/easy_suite#main&path:
 
 ```sh
 npm ci --ignore-scripts   # 安装锁定构建工具链（esbuild / schemastery）
-npm run build             # 重新生成 dist/index.js、dist/admin.js、dist/client.js
+npm run build             # 重新生成 dist/index.js、dist/admin.js、dist/client.js、dist/cloudflare.js
 npm run check:dist        # 校验预构建产物与 src 完全一致
 npm test                  # 单元测试（含生命周期命令行封装）
 ```

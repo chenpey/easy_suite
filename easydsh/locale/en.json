@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "EasyDSH",
-    "description": "EasyDSH publishes the DSH Web UI at a fixed HTTPS hostname through Cloudflare Tunnel + Cloudflare Access. It verifies Access identities as DSH owner sessions, manages local cloudflared, and offers one-click setup, automatic ingress port sync, secure DSH Credentials storage and a dedicated settings page. Manage it with three commands: easydsh install, easydsh update and easydsh uninstall.",
+    "description": "EasyDSH publishes the DSH Web UI at a fixed HTTPS hostname through Cloudflare Tunnel + Cloudflare Access. It verifies Access identities as DSH owner sessions, manages local cloudflared, and offers one-click setup, automatic ingress port sync, secure DSH Credentials storage and a dedicated settings page. Manage it with three dsh plugin commands: add, exec easydsh-update and exec easydsh-uninstall --apply.",
     "detail": "docs/DETAIL.en.md"
   }
 }

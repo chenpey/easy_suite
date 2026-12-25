@@ -65,7 +65,7 @@ export async function runBuild({
       await build(stageDir, esbuild, root)
       // The browser script already carries its ModuleLoader wrapper and only requires baseline React.
       await copyFile(join(root, 'src', 'client.js'), join(stageDir, 'client.js'))
-      for (const name of ['index.js', 'admin.js', 'client.js']) {
+      for (const name of ['index.js', 'admin.js', 'client.js', 'cloudflare.js']) {
         await chmod(join(stageDir, name), 0o644)
       }
       // mkdtemp creates a 0700 directory; normalize to 0755 before publishing.
@@ -98,7 +98,7 @@ export async function runBuild({
         published = true
         await hooks.afterPublishRename?.(hookContext())
 
-        log('built dist/index.js, dist/admin.js, dist/client.js')
+        log('built dist/index.js, dist/admin.js, dist/client.js, dist/cloudflare.js')
       }
     } catch (error) {
       failure = error

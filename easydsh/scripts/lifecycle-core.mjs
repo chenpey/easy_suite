@@ -1,15 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 export const PACKAGE_NAME = 'easydsh'
-export const INSTALL_SPEC = 'github:chenpey/easy_suite#main&path:/easydsh'
 
-const COMMANDS = new Map([
-  ['install', { action: 'install', args: ['add', INSTALL_SPEC] }],
-  ['update', { action: 'update', args: ['update', PACKAGE_NAME] }],
-  ['uninstall', { action: 'uninstall', args: ['remove', PACKAGE_NAME] }],
-])
+/** `npm_execpath` basenames that are a pnpm JS entry runnable through node. */
+export const PNPM_JS_ENTRY_RE = /^pnpm(?:[-.]?\w+)?\.(?:c?js|mjs)$/iu
 
 export function profilePackageFile(profileDir) {
   return join(profileDir, 'node_modules', PACKAGE_NAME, 'package.json')
@@ -24,27 +20,28 @@ export function readInstalledVersion(profileDir) {
   }
 }
 
-export function runLifecycle(argv, {
+export function runUpdate(argv = [], {
   cwd = process.cwd(),
   env = process.env,
   spawn = spawnSync,
   stdout = (...args) => console.log(...args),
   stderr = (...args) => console.error(...args),
 } = {}) {
-  const [name, ...rest] = argv
-  const command = COMMANDS.get(name)
-  if (command === undefined || rest.length > 0) {
-    stderr('usage: easydsh <install|update|uninstall>')
+  if (argv.length > 0) {
+    stderr('usage: easydsh-update')
     return 2
   }
-
   const before = readInstalledVersion(cwd)
   const pnpm = env.npm_execpath
   if (!pnpm) {
     stderr('easydsh: run through `dsh plugin`')
     return 1
   }
-  const result = spawn(process.execPath, [pnpm, ...command.args], {
+  if (!PNPM_JS_ENTRY_RE.test(basename(pnpm))) {
+    stderr(`easydsh: npm_execpath 不是 pnpm 的 JS 入口（${pnpm}）；请在 dsh plugin 环境中运行：dsh plugin --profile desktop exec easydsh-update`)
+    return 1
+  }
+  const result = spawn(process.execPath, [pnpm, 'update', PACKAGE_NAME], {
     cwd,
     stdio: 'inherit',
     env,
@@ -56,16 +53,8 @@ export function runLifecycle(argv, {
   if (result.status !== 0) return result.status ?? 1
 
   const after = readInstalledVersion(cwd)
-  if (command.action === 'install') {
-    stdout(`EasyDSH 已安装：${after || '未知'}`)
-  } else if (command.action === 'update') {
-    if (after === '') stdout('EasyDSH 未安装')
-    else if (before === after) stdout(`EasyDSH 版本未变化：${after}`)
-    else stdout(`EasyDSH 已更新：${before || '未知'} → ${after}`)
-  } else if (after === '') {
-    stdout(`EasyDSH 已卸载${before ? `：${before}` : ''}`)
-  } else {
-    stdout(`EasyDSH 卸载完成，仍检测到版本：${after}`)
-  }
+  if (after === '') stdout('EasyDSH 未安装')
+  else if (before === after) stdout(`EasyDSH 版本未变化：${after}`)
+  else stdout(`EasyDSH 已更新：${before || '未知'} → ${after}`)
   return 0
 }
